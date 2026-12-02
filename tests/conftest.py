@@ -68,11 +68,46 @@ def postgres_unavailable_reason() -> str | None:
 
 
 def pytest_configure(config):
-    """Register the marker and move the session onto the test database."""
+    """Register the markers and move the session onto the test database."""
     config.addinivalue_line(
         "markers", "postgres: needs a reachable PostgreSQL (started with `make up`)"
     )
+    config.addinivalue_line(
+        "markers",
+        "cloud_emulator: needs the GCS and BigQuery emulators (`make cloud-emulators`) "
+        "and the cloud extra",
+    )
     use_a_separate_test_database()
+
+
+# Where the cloud integration tests find the emulators: the variables the
+# pipeline itself reads, else the ports of `make cloud-emulators`.
+STORAGE_EMULATOR = os.environ.get("STORAGE_EMULATOR_HOST") or "http://localhost:4443"
+BIGQUERY_EMULATOR = os.environ.get("BIGQUERY_EMULATOR_HOST") or "http://localhost:9050"
+
+
+def cloud_emulators_unavailable_reason() -> str | None:
+    """None when both emulators answer and the cloud extra is installed."""
+    import urllib.request
+
+    from deng import cloud
+
+    if not cloud.extra_installed():
+        return "the cloud extra is not installed - pip install -e '.[cloud]'"
+    for url in (
+        f"{STORAGE_EMULATOR}/storage/v1/b",
+        f"{BIGQUERY_EMULATOR}/bigquery/v2/projects/deng-local/datasets",
+    ):
+        try:
+            urllib.request.urlopen(url, timeout=2).close()  # noqa: S310 - local emulator URL
+        except Exception as error:  # noqa: BLE001 - any failure means "not available"
+            # A 500 here means an emulator that is up but broken: its in-memory
+            # state can fail after many runs, and a restart resets it.
+            return (
+                f"cloud emulators not reachable or unhealthy ({error}) - (re)start them: "
+                "make cloud-emulators-down && make cloud-emulators"
+            )
+    return None
 
 
 def pytest_collection_modifyitems(config, items):
@@ -85,12 +120,19 @@ def pytest_collection_modifyitems(config, items):
     that made CI fail while local runs passed.
     """
     reason = postgres_unavailable_reason()
-    if reason is None:
-        return
-    skip = pytest.mark.skip(reason=reason)
-    for item in items:
-        if "postgres" in item.keywords:
-            item.add_marker(skip)
+    if reason is not None:
+        skip = pytest.mark.skip(reason=reason)
+        for item in items:
+            if "postgres" in item.keywords:
+                item.add_marker(skip)
+    # Probed only when a cloud test was collected, so a normal run pays nothing.
+    if any("cloud_emulator" in item.keywords for item in items):
+        cloud_reason = cloud_emulators_unavailable_reason()
+        if cloud_reason is not None:
+            cloud_skip = pytest.mark.skip(reason=cloud_reason)
+            for item in items:
+                if "cloud_emulator" in item.keywords:
+                    item.add_marker(cloud_skip)
 
 
 @pytest.fixture
@@ -186,6 +228,7 @@ SETTINGS_ENV_PREFIXES = (
     "GCP_",
     "GCS_",
     "BIGQUERY_",
+    "STORAGE_EMULATOR_",
     "LOCAL_RAW_",
     "ODDS_",
 )
