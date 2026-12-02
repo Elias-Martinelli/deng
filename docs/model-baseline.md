@@ -14,6 +14,13 @@ AWAY_WIN after 90 minutes, including stoppage time.
   --train-before 2025-07-01 --test-before 2026-07-01
 ```
 
+`--train-from 2024-07-01` drops training matches before that date, so the same
+test season can be scored with fewer past seasons; their results still feed the
+form features of later matches. `scripts/season_learning_curve.py` uses it to
+compare one and two training seasons on the same test matches
+([ADR-008](adr/ADR-008-training-seasons.md),
+[evidence](evidence/season-learning-curve-2026-12-02.md)).
+
 The output must be a new directory. For a clean checkout, first generate a live
 export with make dataset / make run / make export and pass its matches.csv or
 matches.csv.gz path. The committed samples do not span these train/test periods
@@ -54,6 +61,14 @@ Multiclass Brier score (sum over classes) 0.6154 vs 0.6477.
 Only 6 of 642 draws classified correctly. Further work should use a separate
 validation period, rolling time splits and calibration assessment. This
 already-inspected test period must not be used as a fresh unbiased test after tuning.
+
+## Compared with the dashboard's SQL forecast, 2 December 2026
+
+On the same 2,552 test matches, `form-poisson-v1` (the SQL forecast in
+`curated.fact_match_prediction`, no training) scores log loss 1.0478, Brier
+0.6296 and accuracy 47.84%: better than the class prior (1.0709), worse than
+this model (1.0309 on data re-fetched that day). Query and per-competition
+numbers: [evidence](evidence/season-learning-curve-2026-12-02.md#4-the-sql-baseline-on-the-same-test-matches-backlog-122).
 
 Implementation: src/deng/model_baseline.py. Tests cover label availability at
 the boundary, equal kickoff grouping, duplicate IDs, future-history rejection,

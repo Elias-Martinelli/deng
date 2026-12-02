@@ -36,10 +36,10 @@ submission reserved for the clean-environment test, bug fixes and documentation.
 | 1.5 | Confirm/refute "current season only" and head2head behaviour; set ADR-001 to ACCEPTED | MUST | M1 | [x] refuted – history IS served; ADR-001 ACCEPTED |
 | 1.6 | Stadium coordinates per club (lat, lon, tz) | MUST | MIDTERM | [x] OpenStreetMap is a pipeline source now: `src/deng/sources/openstreetmap.py` → `raw.osm_venues` → `sql/transform/305_staging_venues.sql`; `make venues` = `ingest --only openstreetmap`; 34/36 league-phase clubs resolved, evidence weather §2 |
 | 1.7 | ClubElo as cross-season strength signal | COULD | FINAL | [ ] (lower value now that the API serves history) |
-| 1.8 | Probe how far back seasons are actually served (test 2015, 2005, 1995) | SHOULD | MIDTERM | [~] 2023/24 (125 matches) and 2024/25 (189) ingested; the API lists 47 seasons, older ones untested |
+| 1.8 | Probe how far back seasons are actually served (test 2015, 2005, 1995) | SHOULD | MIDTERM | [x] probed 2 Dec: the free tier serves 2023/24 to the current season for all eight competitions; 2022 and older answer 403 (PL checked back to 2020) - the 47 listed seasons are the catalogue, not our access; `docs/evidence/season-learning-curve-2026-12-02.md` §1 |
 | 1.9 | Decide how many past seasons to ingest, and document the reason | MUST | MIDTERM | [x] the decision is a setting: `FOOTBALL_DATA_SEASONS` in `src/deng/config.py` (start years, comma-separated; empty = current season only), one matches + one teams request per season. With 2023 and 2024: 458 matches, 60 clubs, 332 with a label, 664 form rows, 24/24 DQ checks pass |
 | 1.10 | Bookmaker odds source evaluated and decided (The Odds API, ADR-005) | SHOULD | FINAL | [x] `docs/data-sources.md` §2b, `src/deng/sources/the_odds_api.py` |
-| 1.11 | Decide how many seasons the final model needs, and measure what they cost (one request per season and endpoint) | MUST | FINAL | [ ] |
+| 1.11 | Decide how many seasons the final model needs, and measure what they cost (one request per season and endpoint) | MUST | FINAL | [x] [ADR-008](adr/ADR-008-training-seasons.md): `2023,2024,2025`, every season the free tier serves; two training seasons beat one on the same 2,552 test matches (log loss 1.0450 → 1.0309, 95% CI of the gain [+0.008, +0.021]); 16 requests and 3.6 MB per season for eight competitions, once; `scripts/season_learning_curve.py` |
 
 ## EPIC 2 – Local batch ingestion
 
@@ -75,7 +75,7 @@ submission reserved for the clean-environment test, bug fixes and documentation.
 | 4.1 | `docker-compose.yml`: postgres (healthcheck, volume), orchestrator, pipeline image, one network | MUST | MIDTERM | [x] + Dagster webserver/daemon, evidence §12 |
 | 4.2 | `Dockerfile` for pipeline code (pinned base image, non-root) | MUST | MIDTERM | [x] python:3.12-slim-bookworm, uid 1000 |
 | 4.3 | `docker compose up -d` starts everything; `make up/down/logs` | MUST | MIDTERM | [x] `make up`, `docker-ingest`, `docker-app` executed, evidence §11 |
-| 4.4 | Clean-environment test on a second machine, documented | MUST | MIDTERM | [~] fresh container run on 18 Oct: `docs/evidence/clean-environment-test.md` (two defects fixed, two documentation gaps open); the run on the other student's own machine is still open |
+| 4.4 | Clean-environment test on a second machine, documented | MUST | MIDTERM | [~] fresh container runs on 18 Oct and 2 Dec (final, incl. cloud path: three findings fixed): `docs/evidence/clean-environment-test.md`; the run on the other student's own machine is still open |
 
 ## EPIC 5 – Workflow orchestration
 
@@ -154,7 +154,7 @@ submission reserved for the clean-environment test, bug fixes and documentation.
 | # | Task | Prio | Milestone | Status |
 |---|---|---|---|---|
 | 12.1 | Notebook: exploration of the curated layer incl. independent leakage check | SHOULD | FINAL | [x] `notebooks/01_explore_curated_data.ipynb` |
-| 12.2 | Baseline HOME/DRAW/AWAY model with time-based split on snapshot features | COULD | FINAL | [~] `form-poisson-v1` in SQL as the comparison baseline (`240_fact_match_prediction.sql`); evaluation against results open |
+| 12.2 | Baseline HOME/DRAW/AWAY model with time-based split on snapshot features | COULD | FINAL | [x] `form-poisson-v1` scored on the 2,552 matches of 2025/26: log loss 1.0478 vs prior 1.0709 and logistic 1.0309 (`docs/evidence/season-learning-curve-2026-12-02.md` §4) |
 | 12.3 | Live model updated with the match state, so an in-play comparison with live odds is honest | COULD | later | [ ] until then the app labels in-play forecasts as pre-match |
 
 ## EPIC 13 – Streamlit
@@ -165,7 +165,7 @@ submission reserved for the clean-environment test, bug fixes and documentation.
 | 13.3 | Club crests stored in the database, shown in the viewer | COULD | FINAL | [x] `raw.team_crests`, evidence weather §5 |
 | 13.2 | Responsive layout for phones (iPhone, Android) instead of native apps | COULD | FINAL | [x] `app/components.py`, evidence §13; real-device check open |
 | 13.4 | Model forecast vs. bookmaker odds: named platforms, h2h, both timestamps, change history, chart; odds fetched only by the pipeline under a credit budget | COULD | FINAL | [x] ADR-005, `sources/the_odds_api.py`, `transformation/odds_matching.py`, `sql/transform/240/410/420`, `app/odds_view.py`; first live fetch with a real key open |
-| 13.5 | Evidence of a real odds fetch (key registered, `make odds`, quota headers, first unmatched-event alias) | SHOULD | FINAL | [ ] |
+| 13.5 | Evidence of a real odds fetch (key registered, `make odds`, quota headers, first unmatched-event alias) | SHOULD | FINAL | [x] 15 Oct: 8 sports active, 143 real events stored, all matched after the Rennes alias, 492 credits left: `docs/evidence/training-enrichment-2026-10-15.md` |
 | 13.6 | Analysis dashboard for the model data: dataset size per season, feature coverage with the reason a feature is absent, leakage guarantees recomputed from the tables | COULD | FINAL | [x] `app/dataset_view.py` over `curated.model_features`; curated tables only, no API call |
 
 ## EPIC 14 – Documentation and reproducibility
@@ -176,11 +176,11 @@ submission reserved for the clean-environment test, bug fixes and documentation.
 | 14.2 | Use case, data sources, Architecture v0.1, ADRs, backlog | MUST | M1 | [x] `docs/` |
 | 14.3 | Rubric checklist kept current | SHOULD | all | [~] `docs/rubric-checklist.md` |
 | 14.4 | Architecture v0.2 with lessons learned (five sources, one ingestion, the layering rule) | MUST | MIDTERM | [x] `docs/architecture/architecture-v0.2.md`: 11 changes since v0.1 with the reason for each, 7 lessons learned, the gaps carried into the final; plus the three diagrams |
-| 14.5 | Setup / execution / verification instructions tested by the other student | MUST | MIDTERM | [~] followed top to bottom in a fresh container on 18 Oct (`docs/evidence/clean-environment-test.md`); its two documentation findings are fixed in the README (crests need the network, the expected DQ count per case); the run on the other student's own machine is open |
+| 14.5 | Setup / execution / verification instructions tested by the other student | MUST | MIDTERM | [~] followed top to bottom in a fresh container on 18 Oct and again for the final on 2 Dec (`docs/evidence/clean-environment-test.md`); the final run found the Dagster sample mode undocumented and fixed it; the run on the other student's own machine is open |
 | 14.6 | Evidence folder: run logs, verification output, rerun/backfill proof | MUST | MIDTERM | [x] `docs/evidence/`: `local-pipeline-run.md` (runs, reruns, backfill, Dagster), `weather.md`, `restructure.md`, `api-exploration.md`, `clean-environment-test.md`, screenshots |
 | 14.7 | Final architecture and evolution v0.1 → v0.2 → final | MUST | FINAL | [x] `docs/architecture/architecture-v1.0.md`, `docs/architecture-final.svg`, ADR-007 |
-| 14.8 | Known limitations section honest and current | MUST | all | [~] |
-| 14.9 | Oral-defence question bank with both students' answers | SHOULD | MIDTERM/FINAL | [~] 16 questions with short answers in `docs/pitch/questions.md` (M1 level: raw zone, reruns, source failure, leakage, past seasons, full vs. incremental, 100x data, Dagster vs. Airflow, data quality, licences); the midterm additions (orchestration failure modes, evidence walkthrough) are open |
+| 14.8 | Known limitations section honest and current | MUST | all | [x] README §Known Limitations current on 2 Dec: past seasons capped by the free tier, real odds since 15 Oct, cloud run still open |
+| 14.9 | Oral-defence question bank with both students' answers | SHOULD | MIDTERM/FINAL | [x] `docs/pitch/questions.md`: M1 questions, the cloud path, and (2 Dec) seasons, orchestration failure modes, evidence walkthrough, clean-environment findings, real odds; rehearsal by both students open |
 | 14.10 | README points at the three new diagrams; delete the outdated `docs/architecture.svg` (it predates the odds source, OpenStreetMap and the restructure) | MUST | MIDTERM | [x] README shows all three; `docs/architecture.svg` deleted |
 | 14.11 | Documentation drift after the restructure: `README.md`, `docs/data-model.md`, `docs/data-sources.md`, ADR-001, architecture v0.1 and one DQ description still name the deleted `data/reference/venues.csv`, and none of them mentions `raw.osm_venues`, the raw planning views or `curated.model_features` | MUST | MIDTERM | [x] no document presents `venues.csv` or `scripts/build_venues.py` as current (only as history); `raw.osm_venues`, the three raw planning views and `curated.model_features` are in `docs/data-model.md` and the README; ADR-001 and architecture v0.1 carry a note saying what changed |
 | 14.12 | Pitch material for Milestone 1: 10 slides mapped to the six points of §1.5, German speaker notes per slide, timing for two speakers; data-quality checks deliberately left out | MUST | M1 | [x] `docs/pitch/` - `README.md` (what §1.5 and §2.2 ask for, timing, how to present), `slides.md`, `speaker-notes.md` |
@@ -194,7 +194,7 @@ submission reserved for the clean-environment test, bug fixes and documentation.
 | 16.2 | Orchestrated cloud job, schedulable | MUST | FINAL | [x] `cloud_daily_pipeline` (4 assets, daily partitions, 06:30), `src/deng/orchestration/cloud.py`; tested in-process on the emulators |
 | 16.3 | Reproducible without a Google account | SHOULD | FINAL | [x] GCS + BigQuery emulators in Compose (`make cloud-demo`), CI job `cloud`, 12 integration tests incl. parity BigQuery = PostgreSQL |
 | 16.4 | Run in the course Google Cloud project, with evidence | MUST | FINAL | [ ] `docs/cloud-runbook.md` - needs the project's credentials |
-| 16.5 | Clean-environment test of the final, tag `final`, submission | MUST | FINAL | [ ] |
+| 16.5 | Clean-environment test of the final, tag `final`, submission | MUST | FINAL | [~] clean-environment test of the final done 2 Dec (evidence above); tag `final` and ILIAS submission open (#101) |
 
 ## EPIC 15 – Multi-league training product (ADR-006)
 

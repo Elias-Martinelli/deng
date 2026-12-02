@@ -128,12 +128,14 @@ the BigQuery grains, partitions and clusters:
    by the pipeline under a credit budget, never by the app.
 
 A single league phase has 144 matches - too few to train on, so past seasons
-are ingested as well. `FOOTBALL_DATA_SEASONS=2023,2024` costs one matches
-request and one teams request per season; measured, 2023 adds 125 matches and
-2024 adds 189 to the current 144. With both seasons in, the curated layer holds
-458 matches, 60 clubs, 332 matches with a label and 664 form rows, and all 24
-data-quality checks pass. The API lists 47 seasons, so this is a dial, not a
-ceiling.
+are ingested as well: **`FOOTBALL_DATA_SEASONS=2023,2024,2025`, every finished
+season the free tier serves** ([ADR-008](docs/adr/ADR-008-training-seasons.md)).
+Each costs one matches request and one teams request per competition, once.
+The API lists 47 seasons, but the free tier answers `403` for anything before
+2023/24, measured on 2 December. A second training season lowers the baseline's
+log loss on the same 2,552 test matches from 1.0450 to 1.0309, with a 95%
+interval that excludes zero
+([evidence](docs/evidence/season-learning-curve-2026-12-02.md)).
 
 ## Data Sources
 
@@ -160,9 +162,10 @@ Measured behaviour of the live API: [`docs/evidence/api-exploration.md`](docs/ev
 * **Volume** (measured 20 Sep 2026): 144 league-phase matches, 36 teams, one
   standings table. A daily run costs 4 football requests, at most ~20 weather
   requests (one per venue with a match inside 16 days) and at most one odds
-  credit; < 2 MB raw per day, < 1 GB per season. Each past season that is switched on costs two requests once (2023:
-  125 matches, 2024: 189). All 47 listed seasons together are roughly
-  5 000–6 500 matches.
+  credit; < 2 MB raw per day, < 1 GB per season. Each past season costs two
+  requests per competition, once (CL 2023: 125 matches, 2024: 189); for eight
+  competitions 16 requests and 3.6 MB of JSON. The free tier serves 2023/24
+  onwards; the 47 seasons the API lists need a paid plan.
 * **Format:** nested JSON. Business keys are stable integers (`match.id`,
   `team.id`, `season.id`).
 * **Change behaviour:** kick-off times and statuses change in place, scores are
@@ -240,7 +243,8 @@ OpenStreetMap step stored - all of it from answers, never from a built table.
 * [Architecture v0.1](docs/architecture/architecture-v0.1.md) — the initial
   design with Mermaid diagrams for the conceptual, local and cloud views.
 * [Architecture Decision Records](docs/adr/README.md) — data sources,
-  orchestrator, raw storage, Champions League scope.
+  orchestrator, raw storage, scope, odds, the multi-league product, the cloud
+  target and the number of training seasons (ADR-001 to ADR-008).
 * [Architecture v0.2](docs/architecture/architecture-v0.2.md) — the midterm
   state: what changed since v0.1 and why, and the lessons learned building it.
 * [Architecture v0.3](docs/architecture/architecture-v0.3.md) — the
@@ -318,7 +322,7 @@ cd deng
 
 ./setup.sh                 # venv + pinned install + .env + self-check   (or: make setup)
 make doctor                # interpreter, dependencies, .env, API key
-make test                  # 314 tests; DB and emulator tests skip when PostgreSQL / the emulators are down
+make test                  # 315 tests; DB and emulator tests skip when PostgreSQL / the emulators are down
 make up                    # PostgreSQL in Docker, waits until healthy
 make init                  # create schemas and tables (idempotent)
 make run-samples           # ingest + transform + data quality, offline, no API key needed
@@ -382,9 +386,11 @@ ends `OK` with exit 0, the dashboard shows the three-letter club code instead of
 the logo, and the WARNING check `every_team_has_a_crest` reports the gap. The
 next run with network fetches only the missing crests.
 
-Past seasons as training data: set `FOOTBALL_DATA_SEASONS=2023,2024` in `.env`
-and run `make ingest` once. Each season costs two requests; the answers stay in
-the raw zone, so the transformation can be re-run from them at any time.
+Past seasons as training data: `.env.example` already sets
+`FOOTBALL_DATA_SEASONS=2023,2024,2025`, every finished season the free tier
+serves ([ADR-008](docs/adr/ADR-008-training-seasons.md)); the first `make run`
+fetches them once. Each season costs two requests per competition; the answers
+stay in the raw zone, so the transformation can be re-run from them at any time.
 
 `make help` lists every target.
 
@@ -607,9 +613,12 @@ make dagster-backfill FROM=2026-09-15 TO=2026-09-17   # one run per day, one at 
 * **Reruns and backfills:** re-materialise any partition in the UI or with
   `make dagster-backfill`. Safe because the raw load is an upsert and staging
   never overwrites newer data with older.
-* **No API key?** Set `INGEST_SOURCE=samples` in `.env`; schedule and backfills
-  then replay the committed payloads, each partition on its own 06:00 clock and
-  without crest downloads, like `make run-samples`.
+* **No API key?** Set `INGEST_SOURCE=samples` and `FOOTBALL_DATA_COMPETITIONS=CL`
+  in `.env` (the samples are Champions League only; the `make` sample targets set
+  CL themselves) and recreate the Dagster containers; schedule and backfills then
+  replay the committed payloads, each partition on its own 06:00 clock and
+  without crest downloads, like `make run-samples`. Without the CL setting every
+  run fails at `raw/football_data` with `samples contain CL only`.
 * **Without Docker:** `make setup-orchestrator && make dagster-dev`.
 * **Cloud job:** `cloud_daily_pipeline` - four assets, `cloud/lake` →
   `cloud/raw` → `cloud/curated` → `cloud/dq_results`, on the same daily
@@ -824,7 +833,7 @@ Treated as a feature in its own right:
   install with `-c constraints.txt`, so a clone next month gets the versions
   tested today. After changing `pyproject.toml`, `make lock` re-resolves it
   (needs [uv](https://docs.astral.sh/uv/), installing does not).
-* CI runs lint, 314 tests and a two-run idempotency smoke test against a real
+* CI runs lint, 315 tests and a two-run idempotency smoke test against a real
   PostgreSQL, on Python 3.10 and 3.12 - and a second job that validates the
   Terraform and runs the whole cloud path against the emulators, including the
   test that the BigQuery product equals the PostgreSQL product for the same day.
@@ -845,7 +854,7 @@ accepting a `python3.12` whose `ensurepip` is missing.
 | Command | Verifies | Expected |
 |---|---|---|
 | `make doctor` | interpreter, dependencies, `.env`, no tracked secrets | `Ready.` |
-| `make test` | 314 tests: config, API client, source schemas, payload contracts, loader, transformations, weather, crests, odds, DQ, orchestration, the sample replay, the training product and its export, app components, the data lake and the cloud ingestion, and the architecture rule (`test_layering.py`); the database ones in `<POSTGRES_DB>_test` | `314 passed` with PostgreSQL and the emulators up and every extra installed (`make setup-orchestrator setup-cloud`, `pip install -e ".[ml]"`). Without the emulators `302 passed, 12 skipped`. After `make setup` alone `283 passed, 14 skipped` (`test_orchestration.py` and `test_model_baseline.py` skip as one each, the emulator tests one by one); without a database `203 passed, 94 skipped` |
+| `make test` | 315 tests: config, API client, source schemas, payload contracts, loader, transformations, weather, crests, odds, DQ, orchestration, the sample replay, the training product and its export, app components, the data lake and the cloud ingestion, and the architecture rule (`test_layering.py`); the database ones in `<POSTGRES_DB>_test` | `315 passed` with PostgreSQL and the emulators up and every extra installed (`make setup-orchestrator setup-cloud`, `pip install -e ".[ml]"`). Without the emulators `303 passed, 12 skipped`. After `make setup` alone `283 passed, 14 skipped` (`test_orchestration.py` and `test_model_baseline.py` skip as one each, the emulator tests one by one); without a database `203 passed, 94 skipped` |
 | `make lint` | formatting and static checks | `All checks passed!` |
 | `make verify` | raw zone, business keys, run log, odds and forecast, the training dataset | `4/4 queries passed`, exit 0 |
 | `make dq` | curated-layer data quality | After `make run-samples` always `29/31`: the two open WARNINGs are the form window and the crests (a sample run downloads none). With an API key the form window passes once past seasons are ingested - early in a season most clubs have fewer than three matches - and the crests once `fetch_crests` has run. Exit 0 in every case |
@@ -857,7 +866,8 @@ accepting a `python3.12` whose `ensurepip` is missing.
 Worked examples with real output:
 [`docs/evidence/local-pipeline-run.md`](docs/evidence/local-pipeline-run.md),
 the cloud path: [`docs/evidence/cloud-pipeline-run.md`](docs/evidence/cloud-pipeline-run.md).
-The README followed step by step in a fresh environment:
+The README followed step by step in a fresh environment - on 18 October for
+the midterm, on 2 December for the final, local and cloud path:
 [`docs/evidence/clean-environment-test.md`](docs/evidence/clean-environment-test.md).
 
 ## Analytics / Notebook
@@ -919,8 +929,9 @@ flagged in words. During a match the forecast is labelled as the pre-match
 forecast: a live comparison is not offered until a live model exists
 (backlog 12.3). A chart below shows how each bookmaker's quote and the
 forecast moved towards kick-off (steps: a quote holds until changed), with a
-table view. All numbers are fictional until a real key has fetched real
-odds; the sample fetches say so on the page.
+table view. With `make run-samples` the numbers are fictional, and the page
+says so; with a key they are the bookmakers' real prices (first fetched on
+15 October, [evidence](docs/evidence/training-enrichment-2026-10-15.md)).
 
 **One page for desktop, iPhone and Android.** Instead of a native app, the
 dashboard is a responsive web page: cards on a CSS grid that switch from two
@@ -990,6 +1001,12 @@ make test-cloud                      # 12 integration tests, incl. BigQuery = Po
 make cloud-emulators-down            # they keep everything in memory
 ```
 
+The emulators keep every dataset in memory and slow down as it piles up: after
+two suites (say `make cloud-demo` and a full `make test`), restart them with
+`make cloud-emulators-down && make cloud-emulators` before the next, or
+`make test-cloud` can stall and fail with `jobInternalError`
+([clean-environment test](docs/evidence/clean-environment-test.md#final-milestone-clean-environment-test-2-december-2026)).
+
 Partitioning and clustering, decided by how the data is read
 ([full table](docs/data-model.md#grain-role-partitioning-clustering)): raw
 tables by `ingestion_date` (a load replaces one day); the match facts by
@@ -1014,10 +1031,13 @@ Documented honestly, because hidden failures cost more than known ones:
   form, rest days and results ignore domestic matches for every club. Windows
   are therefore small (at most 8 league-phase matches), which
   `matches_considered` makes visible.
-* **Past seasons are ingested on demand, not by default.**
-  `FOOTBALL_DATA_SEASONS` is empty in a daily run, which gives 144 matches;
-  with `2023,2024` it is 458. How many of the 47 listed seasons a training set
-  should have is still an open decision.
+* **Three past seasons, because the free tier has no more.** football-data.org
+  answers `403` for every season before 2023/24 on the free tier, so
+  `FOOTBALL_DATA_SEASONS=2023,2024,2025` is the ceiling, not a choice among 47.
+  The first of them is partly warm-up: only 71% of its matches have ten prior
+  matches for both teams, against 90%+ later. Whether a third *training* season
+  still helps can be measured only once 2026/27 is complete
+  ([ADR-008](docs/adr/ADR-008-training-seasons.md)).
 * **The training table collects from the day the cloud job runs.**
   `fact_match_snapshot` gains one partition per daily run; a past day can only
   be rebuilt from answers the lake already held then (backfill re-labels, see
@@ -1057,14 +1077,21 @@ Documented honestly, because hidden failures cost more than known ones:
   [`openstreetmap.py`](src/deng/sources/openstreetmap.py).
 * **The forecast is for the hour containing the kick-off** (18:45 → 18:00 UTC),
   not an average over the match.
-* **Bookmaker odds: no live fetch yet.** The committed sample fetches follow
-  The Odds API's documented schema with fictional prices; the first real fetch
-  needs a personal key (backlog 13.5). The free budget of 500 credits a month
+* **Bookmaker odds: real, but thin.** The first real fetch ran on 15 October
+  with a personal key: 143 events in all eight competitions, every one matched to
+  a fixture after one new alias (Rennes), 492 of 500 credits left
+  ([evidence](docs/evidence/training-enrichment-2026-10-15.md)). The *committed*
+  sample fetches still carry fictional prices, so a reviewer without a key sees
+  invented numbers, labelled as such. There is no history before our first fetch:
+  the historical endpoint is a paid plan. The free budget of 500 credits a month
   covers roughly two watched matchdays at 15-minute resolution -
   `ODDS_WATCH_MATCH_IDS` and `ODDS_REFRESH_MINUTES` are the levers.
-* **The baseline model is a baseline.** `form-poisson-v1` runs on at most
-  five Champions League matches per club; its deviation from the market is a
-  statement about the model, not about the market. Fair probabilities remove
+* **The baseline model is a baseline.** `form-poisson-v1` uses each club's
+  last five matches and no training; on the 2,552 matches of 2025/26 it scores
+  log loss 1.0478 against 1.0709 for the class prior and 1.0309 for the trained
+  logistic regression ([evidence](docs/evidence/season-learning-curve-2026-12-02.md#4-the-sql-baseline-on-the-same-test-matches-backlog-122)).
+  Its deviation from the market is a statement about the model, not about the
+  market. Fair probabilities remove
   the margin proportionally, which ignores the favourite-longshot bias.
 * **No live comparison.** During a match the app shows the pre-match forecast
   against the last odds read and says so; the interval job does not fetch for
@@ -1078,7 +1105,7 @@ Documented honestly, because hidden failures cost more than known ones:
 |---|---|---|
 | Milestone 1 — initial pitch | week 3 | **complete** — use case, verified sources, Architecture v0.1, ADRs, backlog |
 | Midterm — local pipeline | 22 Oct 2026, 15:30 | **complete** — ingestion with payload contracts, raw zone, transformations, curated model, data quality, Dagster orchestration, Docker Compose, Streamlit, notebook, Architecture v0.2, failure matrix, clean-environment test (18 Oct, [evidence](docs/evidence/clean-environment-test.md)). Open: the second run on the other student's machine, tag `midterm` |
-| Final — cloud pipeline | 10 Dec 2026, 20:00 | **implemented** — Terraform (bucket, 4 datasets, service account, IAM), ingestion straight to the Cloud Storage lake, BigQuery load and transformation with `dim_date` and the training snapshot, 29 cloud checks, verification queries, Dagster cloud job, emulator path in Compose and CI, ADR-007, Architecture v1.0, [runbook](docs/cloud-runbook.md). Open: the run in the course's Google Cloud project with its evidence, a clean-environment test of the final, tag `final` |
+| Final — cloud pipeline | 10 Dec 2026, 20:00 | **implemented** — Terraform (bucket, 4 datasets, service account, IAM), ingestion straight to the Cloud Storage lake, BigQuery load and transformation with `dim_date` and the training snapshot, 29 cloud checks, verification queries, Dagster cloud job, emulator path in Compose and CI, ADR-007, Architecture v1.0, [runbook](docs/cloud-runbook.md); the number of training seasons decided by measurement ([ADR-008](docs/adr/ADR-008-training-seasons.md)); clean-environment test of the final on 2 December, three findings fixed ([evidence](docs/evidence/clean-environment-test.md#final-milestone-clean-environment-test-2-december-2026)). Open: the run in the course's Google Cloud project with its evidence, the test on the other student's machine, tag `final` |
 
 Rubric coverage: [`docs/rubric-checklist.md`](docs/rubric-checklist.md) ·
 Backlog: [`docs/project-backlog.md`](docs/project-backlog.md).
@@ -1126,7 +1153,7 @@ Backlog: [`docs/project-backlog.md`](docs/project-backlog.md).
 ├── notebooks/                # exploration
 ├── scripts/                  # doctor.py (`make doctor`), explore_football_api.py (`make explore`)
 ├── .github/workflows/        # CI: lint, tests, smoke test; terraform validate + cloud path on emulators
-├── tests/                    # 314 tests: unit, contract, integration, emulator, layering rule
+├── tests/                    # 315 tests: unit, contract, integration, emulator, layering rule
 ├── data/sample/              # committed API answers — the offline path
 ├── data/reference/           # bookmaker_team_aliases.csv
 └── docs/

@@ -116,6 +116,12 @@ BigQuery via Terraform).
 5. **No key is the easiest key to protect.** Impersonating the service account
    gives short-lived tokens; nothing to rotate, nothing to leak into git, an
    image or the Terraform state.
+6. **Listed is not served.** The API's catalogue shows 47 Champions League
+   seasons, and for two milestones that read as "history is a dial". Asking for
+   each one showed the free tier stops at 2023/24. The number of training
+   seasons is therefore a measured ceiling plus a learning curve - two seasons
+   beat one with an interval that excludes zero - not a guess
+   ([ADR-008](../adr/ADR-008-training-seasons.md)).
 
 ## 5. Known gaps after the final milestone
 
