@@ -196,7 +196,10 @@ def command_ingest(logical_date: date, from_samples: bool = False, only: str | N
             results = runner.ingest_all(context, only=only)
     except ValueError as exc:  # a missing API key, reported without a traceback
         print(f"ERROR: {exc}", file=sys.stderr)
-        print("       or run with --from-samples to use the committed answers.", file=sys.stderr)
+        if not from_samples:
+            print(
+                "       or run with --from-samples to use the committed answers.", file=sys.stderr
+            )
         return 1
 
     for result in results:
