@@ -1,0 +1,18 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. Only project_id is required.
+
+project_id = "your-gcp-project-id"
+
+# Zurich: the data stays in Switzerland. Bucket and datasets share it.
+region = "europe-west6"
+
+# Who may run the pipeline as its service account (impersonation, no key file).
+pipeline_operators = [
+  "user:you@example.com",
+]
+
+# Read-only consumers of the data product (curated dataset).
+curated_readers = []
+
+# true only for a throw-away project: lets `terraform destroy` delete a bucket
+# and datasets that still contain data.
+force_destroy = false

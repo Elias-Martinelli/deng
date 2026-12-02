@@ -1,0 +1,20 @@
+# Remote state in Cloud Storage - for working on the same infrastructure from
+# two machines (backlog 11.3). Local state is the default and enough for one.
+#
+#   1. Create a state bucket once, outside this configuration (a configuration
+#      cannot store its state in a bucket it creates itself):
+#        gcloud storage buckets create gs://<project-id>-tfstate \
+#          --location=europe-west6 --uniform-bucket-level-access
+#        gcloud storage buckets update gs://<project-id>-tfstate --versioning
+#   2. Copy this file to backend.tf and put the bucket name below.
+#   3. terraform init -migrate-state
+#
+# The state lists resource IDs, not secrets: no service-account key is created
+# anywhere in this configuration (see main.tf).
+
+terraform {
+  backend "gcs" {
+    bucket = "your-gcp-project-id-tfstate"
+    prefix = "deng/terraform"
+  }
+}
