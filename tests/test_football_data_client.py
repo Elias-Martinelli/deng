@@ -100,7 +100,7 @@ def test_offline_samples_cannot_be_relabelled_as_a_different_league():
 
 def test_configured_leagues_cache_history_and_deduplicate_team_details(monkeypatch):
     from deng.config import Settings
-    from deng.sources.football_data import ApiResponse, IngestResult, _configured_responses
+    from deng.sources.football_data import ApiResponse, IngestResult, configured_responses
 
     sleeps = []
     monkeypatch.setattr("deng.sources.football_data.time.sleep", sleeps.append)
@@ -119,7 +119,7 @@ def test_configured_leagues_cache_history_and_deduplicate_team_details(monkeypat
     )
     result = IngestResult()
     cached = {("competitions/CL/matches", "2023"), ("competitions/CL/teams", "2023")}
-    responses = list(_configured_responses(client, settings, cached, result))
+    responses = list(configured_responses(client, settings, cached, result))
     paths = [(endpoint.path, endpoint.params) for endpoint, _ in responses]
     assert len(paths) == 12  # 8 daily + 2 uncached PL history + 2 unique current teams
     assert ("competitions/CL/matches", {"season": "2023"}) not in paths

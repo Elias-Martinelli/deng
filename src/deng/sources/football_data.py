@@ -494,7 +494,7 @@ def ingest(
                 if settings.football_data_refresh_history
                 else _cached_season_endpoints(connection, logical_date)
             )
-            responses = _configured_responses(client, settings, cached, result)
+            responses = configured_responses(client, settings, cached, result)
         for endpoint, response in responses:
             # Every path is concrete here (one per league, one per team), so the
             # contract is found by the template it was built from. Before the
@@ -568,7 +568,7 @@ def _cached_season_endpoints(
         return {(row[0], row[1]) for row in cursor.fetchall()}
 
 
-def _configured_responses(
+def configured_responses(
     client: FootballDataClient,
     settings: Settings,
     cached: set[tuple[str, str]],
