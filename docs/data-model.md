@@ -30,7 +30,7 @@ re-fetch — which matters because the API has a 10-requests-per-minute budget.
 |---|---|---|
 | `match_id` | BIGINT PK | business key from the source, stable across seasons |
 | `season_id` | BIGINT | needed because the same competition changes format between seasons |
-| `utc_kickoff`, `match_date` | TIMESTAMPTZ, DATE | `match_date` is the partition key in BigQuery later |
+| `utc_kickoff`, `match_date` | TIMESTAMPTZ, DATE | `match_date` (month) is the partition key in BigQuery |
 | `stage`, `matchday`, `status` | TEXT, INT, TEXT | source values |
 | `is_finished`, `is_upcoming` | BOOLEAN | **derived from the kick-off time, not from `status`** — see below |
 | `home_team_id`, `away_team_id` | BIGINT FK → `dim_team` | constraint: must differ |
@@ -233,9 +233,8 @@ payload), `raw.team_catalog` (one row per club) and `raw.venue_coordinates`
 `fact_match_prediction` and `fact_bookmaker_odds` are the facts; `dim_team`
 and `dim_venue` the dimensions. The last two are the only facts with a time
 axis below the day: they record versions (forecast per run, quote per change)
-rather than a state. `dim_date` is planned for the cloud
-model, where a date dimension earns its place through partition pruning.
-Locally it would only add joins.
+rather than a state. `dim_date` exists in the cloud model only, where the
+date columns of three history tables join it; locally it would only add joins.
 
 ```
      dim_venue ─── dim_team
@@ -253,21 +252,106 @@ fact_match_weather   fact_match   fact_team_match_form
 * **No odds from football-data.org.** Its field carries a marketing message,
   not data; odds come from The Odds API instead ([ADR-005](adr/ADR-005-bookmaker-odds-source.md)).
 * **No line-ups, injuries or player data.** Not available on the free tier.
-  The snapshot table in the final architecture reserves `NOT_AVAILABLE` states
-  for them rather than pretending they are missing at random.
+  The snapshot table states what it holds and when it was known; features the
+  source cannot deliver are absent, not imputed.
 
-## Planned for the final (cloud) model
+## The cloud warehouse (BigQuery, ADR-007)
 
-| Table | Grain | Partition | Cluster |
-|---|---|---|---|
-| `fact_match` | one match | `match_date` | `home_team_id`, `away_team_id` |
-| `fact_team_match_form` | one team in one match | `match_date` | `team_id` |
-| `fact_match_snapshot` | **one upcoming match per pipeline run date** | `snapshot_date` | `match_id` |
-| `dim_team`, `dim_venue`, `dim_date` | one team / venue / calendar day | — | — |
+The same model in BigQuery, plus the two tables the cloud was waiting for:
+`dim_date` and the training table `fact_match_snapshot`. Four datasets, one per
+zone - `<prefix>_raw`, `_staging`, `_curated`, `_meta` (prefix
+`cl_intelligence` by default) - so a consumer can be given the curated zone and
+nothing else. DDL: [`sql/bigquery/schema/`](../sql/bigquery/schema/); every
+table's description states its grain, like `COMMENT ON TABLE` locally.
 
-The snapshot table is what turns the platform from "current state" into
-"what was known when", and it is the reason the weather forecast can be joined
-without contaminating history.
+### Grain, role, partitioning, clustering
+
+| Table | One row represents | Role | Partition | Cluster | Written by |
+|---|---|---|---|---|---|
+| `raw.football_data` | one football answer on one ingestion date | raw | `ingestion_date` | `endpoint` | load: swap one day |
+| `raw.osm_venues` | one stadium answer per club and day | raw | `ingestion_date` | `team_id` | load |
+| `raw.team_crests` | one stored crest URL (image in the bucket) | raw | `ingestion_date` | `team_id` | load |
+| `raw.open_meteo` | one forecast answer per venue and day | raw | `ingestion_date` | `venue_team_id` | load |
+| `raw.odds_api` | one odds fetch | raw | `ingestion_date` | `request_key` | load |
+| `staging.matches` | one match, newest version | staging | – | `competition_code`, `match_id` | rebuild |
+| `staging.teams` | one club, newest answer | staging | – | `team_id` | rebuild |
+| `staging.standings` | one team, season and ingestion date | staging (history) | `ingestion_date` | `season_id`, `team_id` | rebuild |
+| `staging.venues` | one club's home venue | staging | – | `team_id` | rebuild |
+| `staging.weather_forecast` | one venue, forecast hour and ingestion date | staging (history) | `ingestion_date` | `venue_team_id`, `forecast_hour_utc` | rebuild |
+| `staging.bookmaker_odds` | one quoted outcome of one fetch | staging | `DATE(fetched_at)` | `event_id`, `bookmaker_key` | rebuild |
+| `staging.odds_event_match` | one bookmaker event and its fixture | staging | – | `event_id` | Python matcher |
+| **`dim_team`** | one team | dimension | – | `team_id` | rebuild |
+| **`dim_venue`** | one club home venue | dimension | – | `team_id` | rebuild |
+| **`dim_date`** | one calendar day of every year with a match | dimension | – | – | rebuild |
+| **`fact_match`** | one match - the label | fact | `match_date` (month) | `competition_code`, `home_team_id`, `away_team_id` | rebuild |
+| **`fact_team_match_form`** | one team in one match, form going in | fact | `match_date` (month) | `team_id`, `match_id` | rebuild |
+| **`fact_match_weather`** | one match - forecast or reason | fact | `match_date` (month) | `weather_status`, `match_id` | rebuild |
+| **`fact_bookmaker_odds`** | one odds change per match, bookmaker, market | fact | `match_date` (month) | `match_id`, `bookmaker_key` | rebuild |
+| **`fact_match_prediction`** | one match, model version and run date | fact (history) | `as_of_date` (day) | `match_id` | replace the run's partition |
+| **`fact_match_snapshot`** | **one upcoming match per run date** | fact (history) - the training table | `snapshot_date` (day) | `days_to_kickoff`, `match_id` | replace the run's partition |
+| `meta.pipeline_runs` | one run of one step for one logical date | operational | `logical_date` | `pipeline_name`, `status` | INSERT, then UPDATE |
+| `meta.dq_results` | one check in one check run | operational | `DATE(checked_at)` | `check_name`, `severity` | INSERT |
+
+Views: `model_features` (one row per match, as today), `training_snapshot`
+(the snapshot plus the eventual label), `match_prediction_latest`,
+`bookmaker_odds_latest`, `odds_comparison_latest`, `team_crest`.
+
+Why these partitions:
+
+* **Match facts by month of `match_date`.** The questions are "a season", "this
+  month's fixtures", "one team's matches". A season spans about ten partitions;
+  a day-partition would hold a handful of rows and multiply metadata for
+  nothing. Clustering by competition and team prunes the rest within a month.
+* **History by day.** `fact_match_prediction` and `fact_match_snapshot` gain a
+  partition per run and are read "as of a day": each run replaces exactly its
+  own partition, and "what did we know on D" reads one.
+* **The snapshot clustered by `days_to_kickoff`.** The training question is
+  "all matches, N days before kick-off" - a filter across every partition,
+  which clustering prunes at block level.
+* **Small tables not partitioned.** Dimensions and current-state staging stay
+  far below the size where a partition saves a byte; clustering on the join key
+  is enough.
+
+### `curated.fact_match_snapshot` — fact, the training table
+
+> **Grain: one row per match that had not kicked off at the run's scheduled
+> moment (06:00 Zurich), per run date (`snapshot_date`).**
+
+| Column group | Columns | Point-in-time rule |
+|---|---|---|
+| keys | `snapshot_date`, `snapshot_at`, `match_id`, `competition_code`, `season_id` | `snapshot_at` = 06:00 Zurich on `snapshot_date` |
+| timing | `match_date`, `utc_kickoff`, `days_to_kickoff`, `hours_to_kickoff` | the horizon a model is trained at |
+| as known | `stage`, `matchday`, `status_as_known`, `home_team_id`, `away_team_id` | newest answer stored on or before the day |
+| form, both sides | `*_form_matches`, `*_form_wins/draws/losses/points`, `*_goals_scored/conceded_last_5`, `*_rest_days` | last 5 matches finished in that day's knowledge, before kick-off |
+| weather | `weather_status`, `weather_lead_days`, `forecast_fetched_at`, `temperature_c`, `precipitation_*`, `wind_speed_kmh`, `weather_code` | newest forecast stored by the day, fetched before kick-off |
+| market | `market_prob_home/draw/away`, `bookmaker_count`, `odds_seen_at` | each bookmaker's newest complete quote fetched by the end of the day, margin removed, averaged |
+
+Every input is restricted to the lake as it was at the end of `snapshot_date`
+- never today's current-state tables - so rebuilding an old partition from the
+lake reproduces it. Four CRITICAL checks guard it: one row per match and day,
+only matches still to come, form no larger than the matches played by the end
+of that day, no forecast or odds fetched at or after kick-off.
+
+The label is not stored here: it is known only later. `training_snapshot`
+joins today's result (`label_outcome_90min`, `label_available`), so
+
+```sql
+SELECT * FROM `<project>.cl_intelligence_curated.training_snapshot`
+WHERE days_to_kickoff = 7 AND label_available
+```
+
+is a training set of features exactly one week before kick-off.
+
+### `curated.dim_date` — dimension
+
+> **Grain: one row per calendar day of every year that has a match.**
+
+`date_day`, `year`, `quarter`, `month`, `month_name`, `day_of_month`,
+`iso_year`, `iso_week`, `day_of_week` (ISO, Monday = 1), `day_name`,
+`is_weekend`, `season_label` (European season, July-June: `2026/27`) and
+`match_count`. Joins `match_date`, `as_of_date` and `snapshot_date`, so
+"weekend matches" or "training rows of the 2025/26 season" are a join, not
+date arithmetic in every query.
 
 ## Multi-league training product (ADR-006)
 

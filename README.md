@@ -11,6 +11,11 @@ pipeline is the product.** A model that predicts the winner is what the data is
 *for* — it is the downstream use, not part of this project. The Streamlit page
 is an analysis dashboard for that data.
 
+It runs on two targets with the same sources and the same model: **Google Cloud**
+in production - every answer straight from the API into a Cloud Storage data
+lake, a BigQuery warehouse built from the lake, infrastructure by Terraform - and
+**PostgreSQL** in Docker Compose for development, tests and the dashboard.
+
 The whole project is three boxes, in this order:
 
 ![The three stages: ingest, transform, data product](docs/architecture-overview.svg)
@@ -21,8 +26,12 @@ not: [Project Status](#project-status).
 **Quick start** (no API key needed):
 
 ```bash
-./setup.sh && make up && make init && make run-samples && make app
+./setup.sh && make up && make init && make run-samples && make app   # local path
+make setup-cloud && make cloud-demo      # cloud path on local emulators, no Google account
 ```
+
+The cloud path in a real Google Cloud project: [Google Cloud](#google-cloud-architecture)
+and the [cloud runbook](docs/cloud-runbook.md).
 
 ---
 
@@ -89,10 +98,15 @@ Details: [`docs/use-case.md`](docs/use-case.md).
 | `curated.dim_venue` | one home venue (keyed by the home club) | coordinates for the weather, or the reason there are none | **implemented** |
 | `curated.model_features` *(view)* | one match | **what a model would read**: the label plus every feature known before kick-off, in one row | **implemented** |
 | `curated.team_crest` *(view)* | one team | the club logo, served from our own database instead of the API's CDN | **implemented** |
-| `curated.fact_match_snapshot` | one upcoming match on one pipeline run date | **the training table**: everything known on that day | planned (final) |
-| `curated.dim_date` | one calendar day | partition pruning in BigQuery | planned (final) |
+| `curated.fact_match_snapshot` | one upcoming match on one pipeline run date | **the training table**: only what the lake held on that day; `WHERE days_to_kickoff = 7` is a training set a week out | **implemented** (BigQuery) |
+| `curated.training_snapshot` *(view)* | one snapshot row | the snapshot plus the label the match eventually got | **implemented** (BigQuery) |
+| `curated.dim_date` | one calendar day of every year with a match | weekday, ISO week, season label - joins every date column | **implemented** (BigQuery) |
 
-Full definitions, keys and reasoning: [`docs/data-model.md`](docs/data-model.md).
+Every table exists in both warehouses (PostgreSQL schema `curated`, BigQuery
+dataset `<prefix>_curated`) except the last three, which are cloud only.
+Full definitions, keys and reasoning: [`docs/data-model.md`](docs/data-model.md);
+the BigQuery grains, partitions and clusters:
+[`docs/data-model.md#the-cloud-warehouse-bigquery-adr-007`](docs/data-model.md#the-cloud-warehouse-bigquery-adr-007).
 
 ## Use Case
 
@@ -174,8 +188,16 @@ Identified by measurement, not assumption ([evidence](docs/evidence/api-explorat
 
 ## Architecture
 
-The diagram at the top is the whole idea in three boxes. Two more pictures add
-the detail; both are plain SVG, readable in light and dark mode.
+The diagram at the top is the whole idea in three boxes. The final
+architecture, both targets and the platform underneath them:
+
+![Final architecture: one ingestion, two targets](docs/architecture-final.svg)
+
+[`docs/architecture-final.svg`](docs/architecture-final.svg) and
+[Architecture v1.0](docs/architecture/architecture-v1.0.md) describe the
+complete solution and how it evolved from v0.1; the cloud decisions are
+[ADR-007](docs/adr/ADR-007-cloud-lake-and-warehouse.md). Two more pictures show
+the midterm state in detail; all are plain SVG, readable in light and dark mode.
 
 ![Sources, ingestion, warehouse, transformation, data product](docs/architecture-detail.svg)
 
@@ -188,14 +210,14 @@ reads the result. Everything left of the warehouse is Python and everything
 right of it is SQL; solid arrows are data, dashed ones are the platform that
 runs, stores or records the work.
 
-![Local path today versus cloud path for the final milestone](docs/architecture-target.svg)
+![Local path and cloud path as planned at the midterm](docs/architecture-target.svg)
 
-[`docs/architecture-target.svg`](docs/architecture-target.svg) shows the same
-pipeline with two destinations: the local path (PostgreSQL in Docker Compose) is
-in place today, the cloud path (GCS bucket, BigQuery) is the final milestone,
-and the platform row underneath carries both. The point of the picture is that
-the ingestion and the SQL files stay the same - the cloud is a different target,
-not a second pipeline.
+[`docs/architecture-target.svg`](docs/architecture-target.svg) is the plan the
+midterm made for the final: the same pipeline with two destinations. The final
+kept it - the ingestion is shared, the cloud is a different target, not a second
+pipeline - with one refinement: the SQL is one file per table in each dialect
+(`sql/transform/` for PostgreSQL, `sql/bigquery/transform/` for BigQuery), kept
+in step by a test that compares both warehouses.
 
 One daily run, orchestrated by Dagster, in three steps:
 
@@ -221,6 +243,11 @@ OpenStreetMap step stored - all of it from answers, never from a built table.
   orchestrator, raw storage, Champions League scope.
 * [Architecture v0.2](docs/architecture/architecture-v0.2.md) — the midterm
   state: what changed since v0.1 and why, and the lessons learned building it.
+* [Architecture v0.3](docs/architecture/architecture-v0.3.md) — the
+  multi-league training product.
+* [Architecture v1.0](docs/architecture/architecture-v1.0.md) — **the final
+  solution**: the cloud path as built, the evolution v0.1 → v1.0 in one table,
+  the lessons of the final phase and the gaps that remain.
 * [Failure behaviour](docs/failure-behaviour.md) — every failure case, what the
   pipeline does, and the test that proves it.
 
@@ -291,7 +318,7 @@ cd deng
 
 ./setup.sh                 # venv + pinned install + .env + self-check   (or: make setup)
 make doctor                # interpreter, dependencies, .env, API key
-make test                  # 252 tests (237 without the orchestrator and ml extras); DB tests skip without PostgreSQL
+make test                  # 314 tests; DB and emulator tests skip when PostgreSQL / the emulators are down
 make up                    # PostgreSQL in Docker, waits until healthy
 make init                  # create schemas and tables (idempotent)
 make run-samples           # ingest + transform + data quality, offline, no API key needed
@@ -584,6 +611,13 @@ make dagster-backfill FROM=2026-09-15 TO=2026-09-17   # one run per day, one at 
   then replay the committed payloads, each partition on its own 06:00 clock and
   without crest downloads, like `make run-samples`.
 * **Without Docker:** `make setup-orchestrator && make dagster-dev`.
+* **Cloud job:** `cloud_daily_pipeline` - four assets, `cloud/lake` →
+  `cloud/raw` → `cloud/curated` → `cloud/dq_results`, on the same daily
+  partitions and retry policy (transient errors now include Google's 429/5xx),
+  scheduled at 06:30, half an hour after the local job, because both share
+  football-data.org's per-account rate limit. Its schedule starts only when a
+  project and a bucket are configured. `make cloud-orchestrator-demo` runs it in
+  Docker against the emulators.
 
 The assets call the same functions as the CLI, so the manual path still works
 and is what the orchestrator runs. The CLI has seven commands, and that is all
@@ -594,7 +628,7 @@ python -m deng.pipeline init                      # create the schemas and table
 python -m deng.pipeline ingest                    # ask all five sources, store every answer
 python -m deng.pipeline ingest --only weather     # one source: football|openstreetmap|crests|weather|odds
 python -m deng.pipeline transform                 # raw -> staging -> curated, all sources
-python -m deng.pipeline dq                        # the 24 data-quality checks
+python -m deng.pipeline dq                        # the 31 data-quality checks
 python -m deng.pipeline run --date 2026-09-18     # ingest + transform + dq, in that order
 python -m deng.pipeline backfill --from 2026-09-01 --to 2026-09-10
 python -m deng.pipeline verify                    # the verification queries
@@ -693,8 +727,9 @@ The one thing to look at first is the view
 match, the label plus every feature known before kick-off** - exactly what a
 model would read, and what the dashboard shows. It is a view rather than a
 table because it only joins curated tables that already exist, so there is
-nothing to keep in sync; the snapshot table planned for the final milestone
-adds the missing dimension, one row per match *per day*.
+nothing to keep in sync. The cloud warehouse adds the missing dimension: the
+snapshot table `fact_match_snapshot`, one row per match *per day*, with the view
+`training_snapshot` that joins the label the match eventually got.
 
 ## Multi-League Training Dataset
 
@@ -763,7 +798,16 @@ than an archaeology exercise in old logs.
 
 ```bash
 make dq        # run the checks; non-zero exit on a CRITICAL failure
+make cloud-dq  # the same against BigQuery
 ```
+
+**In BigQuery** the same checks run in BigQuery's dialect
+([`src/deng/cloud/quality.py`](src/deng/cloud/quality.py)) - 24 of them with the
+local names and meaning, plus five for the training snapshot: one row per match
+and day, only matches still to come, form no larger than the matches played by
+the end of the snapshot day, and no forecast or odds fetched at or after
+kick-off. 29 checks, results in `<prefix>_meta.dq_results`. The local training
+export's seven checks stay local with that export.
 
 ## Reproducibility
 
@@ -780,8 +824,15 @@ Treated as a feature in its own right:
   install with `-c constraints.txt`, so a clone next month gets the versions
   tested today. After changing `pyproject.toml`, `make lock` re-resolves it
   (needs [uv](https://docs.astral.sh/uv/), installing does not).
-* CI runs lint, 252 tests and a two-run idempotency smoke test against a real
-  PostgreSQL, on Python 3.10 and 3.12.
+* CI runs lint, 314 tests and a two-run idempotency smoke test against a real
+  PostgreSQL, on Python 3.10 and 3.12 - and a second job that validates the
+  Terraform and runs the whole cloud path against the emulators, including the
+  test that the BigQuery product equals the PostgreSQL product for the same day.
+* **The cloud path needs no Google account to be reproduced**: `make cloud-demo`
+  starts Cloud Storage and BigQuery emulators in Docker Compose (pinned images)
+  and runs init, the sample day and the verification against them. What the
+  emulator proves and what it does not:
+  [evidence](docs/evidence/cloud-pipeline-run.md#8-what-the-emulator-proves-and-what-it-does-not).
 * Every number in [`docs/evidence/`](docs/evidence/) is console output from a
   command in this README, not a description of one.
 
@@ -794,13 +845,18 @@ accepting a `python3.12` whose `ensurepip` is missing.
 | Command | Verifies | Expected |
 |---|---|---|
 | `make doctor` | interpreter, dependencies, `.env`, no tracked secrets | `Ready.` |
-| `make test` | 252 tests: config, API client, source schemas, payload contracts, loader, transformations, weather, crests, odds, DQ, orchestration, the sample replay, the training product and its export, app components, and the architecture rule (`test_layering.py`); the database ones in `<POSTGRES_DB>_test` | `252 passed` with PostgreSQL up, `make setup-orchestrator` and the ml extra (`pip install -e ".[ml]"`). After `make setup` alone `235 passed, 2 skipped` (`test_orchestration.py` and `test_model_baseline.py` skip as one each); without a database `155 passed, 82 skipped` |
+| `make test` | 314 tests: config, API client, source schemas, payload contracts, loader, transformations, weather, crests, odds, DQ, orchestration, the sample replay, the training product and its export, app components, the data lake and the cloud ingestion, and the architecture rule (`test_layering.py`); the database ones in `<POSTGRES_DB>_test` | `314 passed` with PostgreSQL and the emulators up and every extra installed (`make setup-orchestrator setup-cloud`, `pip install -e ".[ml]"`). Without the emulators `302 passed, 12 skipped`. After `make setup` alone `283 passed, 14 skipped` (`test_orchestration.py` and `test_model_baseline.py` skip as one each, the emulator tests one by one); without a database `203 passed, 94 skipped` |
 | `make lint` | formatting and static checks | `All checks passed!` |
 | `make verify` | raw zone, business keys, run log, odds and forecast, the training dataset | `4/4 queries passed`, exit 0 |
 | `make dq` | curated-layer data quality | After `make run-samples` always `29/31`: the two open WARNINGs are the form window and the crests (a sample run downloads none). With an API key the form window passes once past seasons are ingested - early in a season most clubs have fewer than three matches - and the crests once `fetch_crests` has run. Exit 0 in every case |
+| `make tf-validate` | Terraform formatted and valid, offline | `Success! The configuration is valid.` |
+| `make cloud-demo` | the cloud path on the emulators: init, ingest → lake → load → transform → checks for the samples' day, then the BigQuery verification queries | `data quality: 27/29 checks passed` (the same two WARNINGs as locally), `cloud run for 2026-09-23: OK`, `verification: 4/4 queries passed` |
+| `make test-cloud` | the cloud integration tests (emulators up): full run, rerun changes nothing, raw zone rebuilt from the bucket, the Dagster job, hostile strings, BigQuery equals PostgreSQL | `12 passed` |
+| `make cloud-run-samples`, `make cloud-verify` | the same in your Google Cloud project ([runbook](docs/cloud-runbook.md)) | as `make cloud-demo` |
 
 Worked examples with real output:
-[`docs/evidence/local-pipeline-run.md`](docs/evidence/local-pipeline-run.md).
+[`docs/evidence/local-pipeline-run.md`](docs/evidence/local-pipeline-run.md),
+the cloud path: [`docs/evidence/cloud-pipeline-run.md`](docs/evidence/cloud-pipeline-run.md).
 The README followed step by step in a fresh environment:
 [`docs/evidence/clean-environment-test.md`](docs/evidence/clean-environment-test.md).
 
@@ -893,14 +949,61 @@ shared with every visitor.
 
 ## Google Cloud Architecture
 
-*Planned for the final submission* - the right-hand path in
-[`docs/architecture-target.svg`](docs/architecture-target.svg). Ingestion writes
-raw JSON straight to a GCS bucket (`raw/source=…/endpoint=…/ingestion_date=…/run_id.json`); BigQuery loads
-staging from GCS and builds curated tables with `MERGE`, partitioned by
-`match_date` / `snapshot_date` and clustered by team and match ids. Terraform
-provisions the bucket, the dataset, a service account and IAM bindings. The
-production path must not depend on local storage — the raw writer is already an
-abstraction for exactly that swap.
+**Implemented for the final milestone** - [ADR-007](docs/adr/ADR-007-cloud-lake-and-warehouse.md),
+[Architecture v1.0](docs/architecture/architecture-v1.0.md). The production
+path is **source → memory → bucket**: nothing is stored on a local disk or in a
+local database on the way, and BigQuery reads only the bucket.
+
+| Piece | What it does | Where |
+|---|---|---|
+| Infrastructure | **Terraform**: the lake bucket (versioned, private, 30-day cleanup of overwritten answers), four BigQuery datasets `<prefix>_raw/_staging/_curated/_meta`, the service account `deng-pipeline` with `storage.objectUser` on the bucket, `bigquery.dataEditor` on the datasets, `bigquery.jobUser` - and **no key file**: operators impersonate it | [`terraform/`](terraform/README.md) |
+| Data lake | `raw/<table>/ingestion_date=<day>/<key>.json` - one object per question and day, the answer unchanged in an envelope with its provenance. A rerun overwrites the same name | [`cloud/lake.py`](src/deng/cloud/lake.py) |
+| Ingestion | the same five sources, plans, clients and contracts as locally; the planning reads (upcoming matches, stadiums, missing crests, odds budget) are answered by the lake | [`cloud/ingest.py`](src/deng/cloud/ingest.py), [`cloud/lake_reads.py`](src/deng/cloud/lake_reads.py) |
+| Load | per ingestion date: a load job into `<table>__landing`, then one transaction replaces that day's partition of the raw table | [`cloud/warehouse.py`](src/deng/cloud/warehouse.py) |
+| Transformation | [`sql/bigquery/transform/`](sql/bigquery/transform/): one file per table slice (whole table for current state, the run's partition for history), one transaction per chain; the odds event matcher stays Python | `Warehouse.transform` |
+| Model | the star schema of the local warehouse plus `dim_date` and the training table `fact_match_snapshot` | [data model](docs/data-model.md#the-cloud-warehouse-bigquery-adr-007) |
+| Quality and run log | 29 checks and one row per step in `<prefix>_meta` | [`cloud/quality.py`](src/deng/cloud/quality.py), [`cloud/run_log.py`](src/deng/cloud/run_log.py) |
+| Orchestration | Dagster `cloud_daily_pipeline`, daily partitions, 06:30 | [`orchestration/cloud.py`](src/deng/orchestration/cloud.py) |
+
+**In your Google Cloud project** (billing enabled; the full walk-through with
+what to record is the [cloud runbook](docs/cloud-runbook.md)):
+
+```bash
+cp terraform/terraform.tfvars.example terraform/terraform.tfvars   # project_id, pipeline_operators
+make tf-init && make tf-plan && make tf-apply
+make tf-output                       # paste the env block into .env
+gcloud auth application-default login \
+  --impersonate-service-account=deng-pipeline@<project>.iam.gserviceaccount.com
+make setup-cloud
+make cloud-run-samples               # init + the samples' day: ingest → lake → load → transform → dq
+make cloud-verify                    # 4/4 verification queries
+make cloud-run                       # live, today (needs FOOTBALL_DATA_API_KEY)
+```
+
+**Without a Google account** - the same commands against Cloud Storage and
+BigQuery emulators in Docker Compose:
+
+```bash
+make setup-cloud
+make cloud-demo                      # emulators up, init, sample run, verification
+make test-cloud                      # 12 integration tests, incl. BigQuery = PostgreSQL
+make cloud-emulators-down            # they keep everything in memory
+```
+
+Partitioning and clustering, decided by how the data is read
+([full table](docs/data-model.md#grain-role-partitioning-clustering)): raw
+tables by `ingestion_date` (a load replaces one day); the match facts by
+**month** of `match_date` (a season is about ten partitions) and clustered by
+competition and team; the history tables by **day** of `as_of_date` /
+`snapshot_date` (each run owns its partition), the snapshot clustered by
+`days_to_kickoff` for "N days before kick-off"; dimensions and small staging
+tables not partitioned at all.
+
+Cost, estimated from the measured payload sizes (the runbook records the real
+bytes): the raw zone grows by under 1 GB per season and competition, and a daily
+run scans it once to rebuild the current state - with eight leagues after a full
+season some tens of GB a month, inside BigQuery's free 1 TB of queries. Load jobs
+are free; the bucket's few GB cost cents.
 
 ## Known Limitations
 
@@ -915,11 +1018,30 @@ Documented honestly, because hidden failures cost more than known ones:
   `FOOTBALL_DATA_SEASONS` is empty in a daily run, which gives 144 matches;
   with `2023,2024` it is 458. How many of the 47 listed seasons a training set
   should have is still an open decision.
-* **The training table is still to come.** `curated.model_features` is one row
-  per match, as the data looks today. The snapshot table
-  `curated.fact_match_snapshot` - one row per match *per day*, which is what
-  makes "what was known ten days before kick-off?" a query - is planned for the
-  final milestone.
+* **The training table collects from the day the cloud job runs.**
+  `fact_match_snapshot` gains one partition per daily run; a past day can only
+  be rebuilt from answers the lake already held then (backfill re-labels, see
+  below). The days before the cloud path went live exist only as the samples'
+  day. It lives in BigQuery; the local warehouse keeps `model_features`.
+* **No run in a real Google Cloud project is recorded in this repository yet.**
+  Terraform is validated and planned offline, and the cloud path runs end to
+  end against the emulators in CI and in [the evidence](docs/evidence/cloud-pipeline-run.md);
+  the run in the course project and its evidence are the
+  [cloud runbook](docs/cloud-runbook.md)'s job.
+* **The emulator is not BigQuery.** The cloud SQL is written to what both
+  accept, and a statement the emulator accepts could still fail on BigQuery (or
+  the other way round). IAM, locations, partition pruning and cost are not
+  emulated at all ([what it proves](docs/evidence/cloud-pipeline-run.md#8-what-the-emulator-proves-and-what-it-does-not)).
+* **The orchestrator runs where Docker runs**, not in Google Cloud: it writes to
+  the bucket and BigQuery with the impersonated service account. A Cloud Run job
+  with Cloud Scheduler would be the next step; the code would not change.
+* **Cloud scope.** The wide multi-league export (ADR-006: rolling windows, team
+  context, world ranking) stays a PostgreSQL product, the dashboard reads
+  PostgreSQL, and the intraday odds refresh runs on the local job; the cloud job
+  fetches odds once a day.
+* **The daily rebuild reads the whole raw zone.** Simple and idempotent, and
+  inside the free tier for several seasons; at scale, staging would read only
+  the newest answer per question or be built incrementally per partition.
 * **Backfill re-labels, it does not reconstruct.** The API always answers with
   today's state, so a backfill for 17 September writes today's data under that
   logical date. It recovers missed runs and enables re-processing; it does not
@@ -956,7 +1078,7 @@ Documented honestly, because hidden failures cost more than known ones:
 |---|---|---|
 | Milestone 1 — initial pitch | week 3 | **complete** — use case, verified sources, Architecture v0.1, ADRs, backlog |
 | Midterm — local pipeline | 22 Oct 2026, 15:30 | **complete** — ingestion with payload contracts, raw zone, transformations, curated model, data quality, Dagster orchestration, Docker Compose, Streamlit, notebook, Architecture v0.2, failure matrix, clean-environment test (18 Oct, [evidence](docs/evidence/clean-environment-test.md)). Open: the second run on the other student's machine, tag `midterm` |
-| Final — cloud pipeline | 10 Dec 2026, 20:00 | not started |
+| Final — cloud pipeline | 10 Dec 2026, 20:00 | **implemented** — Terraform (bucket, 4 datasets, service account, IAM), ingestion straight to the Cloud Storage lake, BigQuery load and transformation with `dim_date` and the training snapshot, 29 cloud checks, verification queries, Dagster cloud job, emulator path in Compose and CI, ADR-007, Architecture v1.0, [runbook](docs/cloud-runbook.md). Open: the run in the course's Google Cloud project with its evidence, a clean-environment test of the final, tag `final` |
 
 Rubric coverage: [`docs/rubric-checklist.md`](docs/rubric-checklist.md) ·
 Backlog: [`docs/project-backlog.md`](docs/project-backlog.md).
@@ -968,10 +1090,11 @@ Backlog: [`docs/project-backlog.md`](docs/project-backlog.md).
 ├── README.md
 ├── setup.sh                  # one-command setup (no pyenv/direnv/conda needed)
 ├── Makefile                  # setup · test · up · run · verify · app · notebook
-├── docker-compose.yml        # postgres + Dagster + pipeline + app on one network
-├── Dockerfile                # three stages: pipeline, app, orchestrator
+├── docker-compose.yml        # postgres + Dagster + pipeline + app + cloud emulators, one network
+├── Dockerfile                # four stages: pipeline, app, cloud, orchestrator
+├── terraform/                # bucket, 4 BigQuery datasets, service account, IAM (+ README)
 ├── orchestrator/             # Dagster instance + workspace config (DAGSTER_HOME)
-├── pyproject.toml            # dependencies and extras (dev / app / orchestrator / notebook)
+├── pyproject.toml            # dependencies and extras (dev / app / orchestrator / notebook / cloud)
 ├── constraints.txt           # every dependency pinned (`make lock` regenerates it)
 ├── .env.example              # configuration template — copy to .env
 │
@@ -987,36 +1110,42 @@ Backlog: [`docs/project-backlog.md`](docs/project-backlog.md).
 │   │                         #   raw_reads.py: the few questions it may ask the raw zone
 │   ├── database/             # connections, idempotent raw loader, run log
 │   ├── transformation/       # ordered SQL execution + odds_matching.py (event → fixture)
-│   ├── orchestration/        # Dagster assets, schedule, retry policy
-│   └── quality/              # the twenty-four data-quality checks
+│   ├── orchestration/        # Dagster assets, schedules, retry policy (+ cloud.py: the cloud job)
+│   ├── quality/              # the data-quality checks (31 locally)
+│   └── cloud/                # the cloud path: lake.py (the bucket's layout), ingest.py,
+│                             #   lake_reads.py, warehouse.py (load, transform), quality.py,
+│                             #   run_log.py, sql.py (rendering), cli.py (`python -m deng.cloud`)
 │
 ├── sql/
-│   ├── schema/               # 12 DDL files (applied by `make init`)
+│   ├── schema/               # 17 DDL files (applied by `make init`)
 │   ├── transform/            # 16 files: raw → staging → curated
-│   └── verify/               # verification queries
+│   ├── verify/               # verification queries
+│   └── bigquery/             # the cloud warehouse: schema/ (5), transform/ (15), verify/ (4)
 │
 ├── app/                      # the dashboard: dataset panels, odds section, HTML components
 ├── notebooks/                # exploration
 ├── scripts/                  # doctor.py (`make doctor`), explore_football_api.py (`make explore`)
-├── .github/workflows/        # CI: lint, tests, idempotency smoke test
-├── tests/                    # 252 tests: unit, contract, integration, layering rule
+├── .github/workflows/        # CI: lint, tests, smoke test; terraform validate + cloud path on emulators
+├── tests/                    # 314 tests: unit, contract, integration, emulator, layering rule
 ├── data/sample/              # committed API answers — the offline path
 ├── data/reference/           # bookmaker_team_aliases.csv
 └── docs/
-    ├── architecture-overview.svg · architecture-detail.svg · architecture-target.svg
+    ├── architecture-final.svg · architecture-overview.svg · architecture-detail.svg · …
     ├── use-case.md · data-sources.md · data-model.md · failure-behaviour.md
-    ├── code-walkthrough.md     # one match through the code, nine stops
+    ├── cloud-runbook.md        # the final pipeline in a real Google Cloud project
+    ├── code-walkthrough.md     # one match through the code, ten stops
     ├── rubric-checklist.md · project-backlog.md
-    ├── architecture/           # v0.1 (the pitch) and v0.2 (the midterm)
+    ├── architecture/           # v0.1 (pitch), v0.2 (midterm), v0.3, v1.0 (final)
     ├── adr/ · evidence/
     └── pitch/                  # slides, speaker notes, written pitch, deck
 ```
 
 Two sentences that explain the whole layout: **`sources/` asks, `sql/` builds,
-and nothing in `sources/` or `ingestion/` may read what `sql/` built.** The
+and nothing in `sources/`, `ingestion/` or the cloud ingestion may read what
+`sql/` built.** The
 Makefile and the CLI are wrappers; the Dagster assets call the same functions.
 
-To follow one match through the code instead of reading the tree, take the nine
+To follow one match through the code instead of reading the tree, take the ten
 stops in [`docs/code-walkthrough.md`](docs/code-walkthrough.md) - it opens the
 files in the order they run and says what each one is for.
 

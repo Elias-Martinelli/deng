@@ -2,7 +2,8 @@
 
 This page exists for one purpose: so that a person can open the repository,
 follow **one match** from the API to the row a model would read, and explain
-every stop along the way. Nine stops, in the order you should open the files.
+every stop along the way. Nine stops, in the order you should open the files -
+and a tenth for the same match in the cloud.
 
 If you only remember one sentence, remember this one:
 
@@ -203,6 +204,22 @@ the training set from the upcoming fixtures.
 *What to say:* "The rule at the top of this page is not a promise in a README.
 It is a failing test if we break it."
 
+## Stop 10 — The same match in the cloud: `src/deng/cloud/`
+
+The cloud path (ADR-007) reuses stops 2-6 and swaps two things: where an answer
+lands and the SQL dialect. Read it in run order:
+
+| File | What to look for |
+|---|---|
+| `src/deng/cloud/cli.py` | `command_run`: ingest → load → transform → dq, the same shape as stop 1 |
+| `src/deng/cloud/ingest.py` | `ingest_football`: the *same* `football_data` plans, client and contracts as stop 3 - only the write differs (`lake.put_answer`) |
+| `src/deng/cloud/lake.py` | `object_name` and `football_key`: why a rerun overwrites instead of adding (the twin of stop 4) |
+| `src/deng/cloud/lake_reads.py` | the planning questions of stop 5, answered from the bucket |
+| `src/deng/cloud/warehouse.py` | `load_raw` (land, then swap one partition) and `run_chain` (one transaction per chain) |
+| `sql/bigquery/transform/230_fact_team_match_form.sql` | the leakage rule of stop 8's inputs, as a self-join because BigQuery has no LATERAL |
+| `sql/bigquery/transform/510_fact_match_snapshot.sql` | the training table: every input bounded by the logical date |
+| `terraform/main.tf` | the bucket, four datasets, one service account and exactly three roles |
+
 ---
 
 ## If you are asked about X, open Y
@@ -217,6 +234,11 @@ It is a failing test if we break it."
 | "What is the data product?" | `sql/schema/011_model_features.sql` |
 | "Where is the history?" | `sql/schema/003_raw_tables.sql` — the key with `ingestion_date` |
 | "Prove the architecture rule" | `tests/test_layering.py` |
+| "Where is the cloud infrastructure, and who may do what?" | `terraform/main.tf`, `terraform/README.md` |
+| "What if the cloud run happens twice?" | `src/deng/cloud/lake.py` (`object_name`), `Warehouse.load_raw`, `tests/test_cloud_emulator_integration.py` |
+| "Why these partitions?" | `sql/bigquery/schema/040_curated_tables.sql` (header comment), ADR-007 §5 |
+| "What was known seven days before kick-off?" | `sql/bigquery/transform/510_fact_match_snapshot.sql`, view `training_snapshot` |
+| "Does the cloud give the same numbers as PostgreSQL?" | `test_the_cloud_warehouse_reproduces_the_local_product` |
 
 Longer versions of the same reasoning: the [README](../README.md) for the
 design, [`docs/evidence/restructure.md`](evidence/restructure.md) for the

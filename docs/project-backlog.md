@@ -96,8 +96,8 @@ submission reserved for the clean-environment test, bug fixes and documentation.
 | 6.2 | curated `fact_match` (grain: one CL match) | MUST | MIDTERM | [x] derived outcome; 144 rows for the current league phase, 458 with the seasons 2023 and 2024 |
 | 6.3 | curated `fact_team_match_form` – last-5 form, home/away form, days since last match (point-in-time correct); must carry `matches_considered` because 11 of 36 clubs have no domestic data | MUST | MIDTERM | [x] CL-only by ADR-004, leakage check + `matches_considered` |
 | 6.4 | curated `dim_team` (+ `dim_venue` with the weather work) | MUST | MIDTERM | [x] `dim_team`, `dim_venue`, `fact_match_weather` |
-| 6.5 | curated `fact_match_snapshot` (grain: one upcoming match per snapshot date) with availability states – the table a model is actually trained on | SHOULD | MIDTERM (basic) / FINAL (full) | [ ] today `curated.model_features` (6.8) gives one row per match; the snapshot adds one row per match **per day** |
-| 6.6 | `dim_date` | SHOULD | FINAL | [ ] |
+| 6.5 | curated `fact_match_snapshot` (grain: one upcoming match per snapshot date) with availability states – the table a model is actually trained on | SHOULD | MIDTERM (basic) / FINAL (full) | [x] BigQuery: `sql/bigquery/transform/510_fact_match_snapshot.sql`, partition `snapshot_date`, cluster `days_to_kickoff`; every input bounded by the logical date; view `training_snapshot` adds the label; 4 CRITICAL leakage checks |
+| 6.6 | `dim_date` | SHOULD | FINAL | [x] BigQuery: `sql/bigquery/transform/215_dim_date.sql` (ISO week, weekday, European season label, matches per day) |
 | 6.7 | Head-to-head aggregates | COULD | FINAL | [ ] |
 | 6.8 | `curated.model_features`: one row per match, the label plus the features known before kick-off | SHOULD | MIDTERM | [x] `sql/schema/011_model_features.sql`; what a model would read, and what the dashboard (13.6) shows |
 
@@ -109,7 +109,7 @@ submission reserved for the clean-environment test, bug fixes and documentation.
 | 7.2 | Plausibility: goals in range (temperature with the weather work) | SHOULD | MIDTERM | [x] `goals_are_plausible`, `weather_values_plausible` |
 | 7.3 | Results persisted in `meta.dq_results`; critical failures fail the run | MUST | MIDTERM | [x] persisted per run, CRITICAL exits non-zero |
 | 7.4 | Schema-drift handling: required-field validation with clear error, optional fields tolerant | MUST | MIDTERM | [x] the contracts of 2.8: a missing required field fails with its path (`matches[7] (id 575330).score.fullTime.home missing`), new or missing optional fields pass; The Odds API and OpenStreetMap only type-checked (limitation in `docs/failure-behaviour.md`) |
-| 7.5 | Same checks against BigQuery | MUST | FINAL | [ ] |
+| 7.5 | Same checks against BigQuery | MUST | FINAL | [x] `src/deng/cloud/quality.py`: the 24 core checks in BigQuery SQL + 5 for the snapshot, persisted to `<prefix>_meta.dq_results`; 27/29 on the sample day (the two WARNINGs as locally) |
 
 ## EPIC 8 – Testing
 
@@ -128,26 +128,26 @@ submission reserved for the clean-environment test, bug fixes and documentation.
 
 | # | Task | Prio | Milestone | Status |
 |---|---|---|---|---|
-| 9.1 | Raw writer abstraction: Postgres JSONB locally, GCS object in cloud, same interface | MUST | FINAL | [ ] |
-| 9.2 | Object layout `raw/source=/endpoint=/ingestion_date=/run_id.json`; deterministic names for safe reruns | MUST | FINAL | [ ] |
-| 9.3 | Production path source → GCS without local intermediate file | MUST | FINAL | [ ] |
+| 9.1 | Raw writer abstraction: Postgres JSONB locally, GCS object in cloud, same interface | MUST | FINAL | [x] shared sources (plans, clients, contracts); `src/deng/cloud/lake.py` (`ObjectStore`: GCS / in-memory) writes, `src/deng/cloud/lake_reads.py` answers the planning questions from the bucket; refactor: `openstreetmap.plan_requests`/`resolve`, `football_data.configured_responses` shared |
+| 9.2 | Object layout `raw/source=/endpoint=/ingestion_date=/run_id.json`; deterministic names for safe reruns | MUST | FINAL | [x] `raw/<table>/ingestion_date=<day>/<key>.json`, key deterministic per question and day (not run_id - ADR-007 §1); `tests/test_cloud_lake.py` |
+| 9.3 | Production path source → GCS without local intermediate file | MUST | FINAL | [x] `src/deng/cloud/ingest.py`: API → memory → bucket; contracts before the first write of the day; layering test extended to the cloud ingestion |
 
 ## EPIC 10 – BigQuery
 
 | # | Task | Prio | Milestone | Status |
 |---|---|---|---|---|
-| 10.1 | Load/external staging tables from GCS | MUST | FINAL | [ ] |
-| 10.2 | Curated tables via `MERGE`; grain documented | MUST | FINAL | [ ] |
-| 10.3 | Partitioning (match_date / snapshot_date) and clustering (team ids, match_id) with justification | MUST | FINAL | [ ] |
-| 10.4 | Verification queries | MUST | FINAL | [ ] |
+| 10.1 | Load/external staging tables from GCS | MUST | FINAL | [x] load jobs per ingestion date into `<table>__landing`, then a transaction swaps the day's partition (`Warehouse.load_raw`); `load --all` rebuilds the raw zone from the bucket |
+| 10.2 | Curated tables via `MERGE`; grain documented | MUST | FINAL | [x] via DELETE + INSERT of the slice each file owns, one transaction per chain - MERGE dropped with reasons (ADR-007 §4); grains in table descriptions and `docs/data-model.md` |
+| 10.3 | Partitioning (match_date / snapshot_date) and clustering (team ids, match_id) with justification | MUST | FINAL | [x] `sql/bigquery/schema/0*.sql`, justified per query pattern in ADR-007 §5 and `docs/data-model.md` |
+| 10.4 | Verification queries | MUST | FINAL | [x] `sql/bigquery/verify/` (4 files), `make cloud-verify`: 4/4 on the emulators |
 
 ## EPIC 11 – Terraform
 
 | # | Task | Prio | Milestone | Status |
 |---|---|---|---|---|
-| 11.1 | Bucket, dataset, service account, IAM bindings; variables, outputs | MUST | FINAL | [ ] |
-| 11.2 | Documented init/validate/plan/apply/destroy and required permissions | MUST | FINAL | [ ] |
-| 11.3 | Remote state in GCS bucket | COULD | FINAL | [ ] |
+| 11.1 | Bucket, dataset, service account, IAM bindings; variables, outputs | MUST | FINAL | [x] `terraform/`: bucket (versioned, private, lifecycle), 4 datasets, SA, least-privilege IAM, impersonation; validated, offline plan: 17 resources |
+| 11.2 | Documented init/validate/plan/apply/destroy and required permissions | MUST | FINAL | [x] `terraform/README.md`, `make tf-*`, CI job `cloud` runs fmt + validate |
+| 11.3 | Remote state in GCS bucket | COULD | FINAL | [~] `terraform/backend.tf.example` with the bootstrap steps; local state by default |
 
 ## EPIC 12 – Analytics / ML
 
@@ -178,13 +178,23 @@ submission reserved for the clean-environment test, bug fixes and documentation.
 | 14.4 | Architecture v0.2 with lessons learned (five sources, one ingestion, the layering rule) | MUST | MIDTERM | [x] `docs/architecture/architecture-v0.2.md`: 11 changes since v0.1 with the reason for each, 7 lessons learned, the gaps carried into the final; plus the three diagrams |
 | 14.5 | Setup / execution / verification instructions tested by the other student | MUST | MIDTERM | [~] followed top to bottom in a fresh container on 18 Oct (`docs/evidence/clean-environment-test.md`); its two documentation findings are fixed in the README (crests need the network, the expected DQ count per case); the run on the other student's own machine is open |
 | 14.6 | Evidence folder: run logs, verification output, rerun/backfill proof | MUST | MIDTERM | [x] `docs/evidence/`: `local-pipeline-run.md` (runs, reruns, backfill, Dagster), `weather.md`, `restructure.md`, `api-exploration.md`, `clean-environment-test.md`, screenshots |
-| 14.7 | Final architecture and evolution v0.1 → v0.2 → final | MUST | FINAL | [ ] |
+| 14.7 | Final architecture and evolution v0.1 → v0.2 → final | MUST | FINAL | [x] `docs/architecture/architecture-v1.0.md`, `docs/architecture-final.svg`, ADR-007 |
 | 14.8 | Known limitations section honest and current | MUST | all | [~] |
 | 14.9 | Oral-defence question bank with both students' answers | SHOULD | MIDTERM/FINAL | [~] 16 questions with short answers in `docs/pitch/questions.md` (M1 level: raw zone, reruns, source failure, leakage, past seasons, full vs. incremental, 100x data, Dagster vs. Airflow, data quality, licences); the midterm additions (orchestration failure modes, evidence walkthrough) are open |
 | 14.10 | README points at the three new diagrams; delete the outdated `docs/architecture.svg` (it predates the odds source, OpenStreetMap and the restructure) | MUST | MIDTERM | [x] README shows all three; `docs/architecture.svg` deleted |
 | 14.11 | Documentation drift after the restructure: `README.md`, `docs/data-model.md`, `docs/data-sources.md`, ADR-001, architecture v0.1 and one DQ description still name the deleted `data/reference/venues.csv`, and none of them mentions `raw.osm_venues`, the raw planning views or `curated.model_features` | MUST | MIDTERM | [x] no document presents `venues.csv` or `scripts/build_venues.py` as current (only as history); `raw.osm_venues`, the three raw planning views and `curated.model_features` are in `docs/data-model.md` and the README; ADR-001 and architecture v0.1 carry a note saying what changed |
 | 14.12 | Pitch material for Milestone 1: 10 slides mapped to the six points of §1.5, German speaker notes per slide, timing for two speakers; data-quality checks deliberately left out | MUST | M1 | [x] `docs/pitch/` - `README.md` (what §1.5 and §2.2 ask for, timing, how to present), `slides.md`, `speaker-notes.md` |
 | 14.13 | A reading path through the code for the defence: one match from the CLI to `curated.model_features`, and a lookup table from question to file | SHOULD | MIDTERM | [x] `docs/code-walkthrough.md`, nine stops, linked from the README and from `docs/pitch/README.md` |
+
+## EPIC 16 – Final milestone: cloud path (ADR-007)
+
+| # | Task | Prio | Milestone | Status |
+|---|---|---|---|---|
+| 16.1 | Cloud CLI `python -m deng.cloud` (init, ingest, load, transform, dq, run, backfill, verify) and `make cloud-*` | MUST | FINAL | [x] `src/deng/cloud/cli.py`, Makefile |
+| 16.2 | Orchestrated cloud job, schedulable | MUST | FINAL | [x] `cloud_daily_pipeline` (4 assets, daily partitions, 06:30), `src/deng/orchestration/cloud.py`; tested in-process on the emulators |
+| 16.3 | Reproducible without a Google account | SHOULD | FINAL | [x] GCS + BigQuery emulators in Compose (`make cloud-demo`), CI job `cloud`, 12 integration tests incl. parity BigQuery = PostgreSQL |
+| 16.4 | Run in the course Google Cloud project, with evidence | MUST | FINAL | [ ] `docs/cloud-runbook.md` - needs the project's credentials |
+| 16.5 | Clean-environment test of the final, tag `final`, submission | MUST | FINAL | [ ] |
 
 ## EPIC 15 – Multi-league training product (ADR-006)
 
