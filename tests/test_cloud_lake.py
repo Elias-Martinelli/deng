@@ -226,5 +226,10 @@ def test_the_cloud_extra_is_detected_without_importing_it(monkeypatch):
 
     from deng import cloud
 
+    # An install without the extra: no google.cloud package. Modules another
+    # test already imported are removed too - find_spec answers those from
+    # sys.modules without looking at the parent.
+    for name in ("google.cloud.storage", "google.cloud.bigquery"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
     monkeypatch.setitem(sys.modules, "google.cloud", None)
     assert cloud.extra_installed() is False
