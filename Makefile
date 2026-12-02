@@ -35,7 +35,11 @@ PY := $(if $(wildcard $(VENV)/bin/python),$(VENV)/bin/python,python3)
 .PHONY: help setup setup-app lock test test-integration lint format explore doctor clean \
         up down logs ps psql init ingest ingest-samples transform dq run run-samples odds \
         backfill verify docker-ingest docker-app reset app notebook \
-        setup-orchestrator orchestrator dagster-dev dagster-backfill venues docker-ready
+        setup-orchestrator orchestrator dagster-dev dagster-backfill venues docker-ready \
+        setup-cloud tf-init tf-validate tf-plan tf-apply tf-output tf-destroy \
+        cloud-init cloud-ingest cloud-load cloud-transform cloud-dq cloud-run cloud-run-samples \
+        cloud-backfill cloud-verify cloud-emulators cloud-emulators-down cloud-demo test-cloud \
+        cloud-orchestrator-demo
 
 help:  ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-19s %s\n", $$1, $$2}'
@@ -214,6 +218,106 @@ notebook:  ## Start JupyterLab with the project environment
 clean:  ## Remove the virtualenv and caches (keeps .env and data/)
 	rm -rf $(VENV) .pytest_cache .ruff_cache
 	find . -name __pycache__ -type d -prune -exec rm -rf {} +
+
+# --- Cloud path: Terraform, the data lake, BigQuery (final milestone) ----------
+#
+# Two ways to run it, the same commands underneath (python -m deng.cloud):
+#   * Google Cloud:  make tf-apply, paste `make tf-output` into .env, then
+#                    make cloud-init && make cloud-run-samples && make cloud-verify
+#   * no account:    make cloud-demo - the same against local emulators
+
+TF := terraform -chdir=terraform
+# The emulators of `make cloud-emulators`, seen from this machine. Set per
+# command, so they override whatever .env says about a real project.
+EMULATED := STORAGE_EMULATOR_HOST=http://localhost:$${GCS_EMULATOR_PORT:-4443} \
+	BIGQUERY_EMULATOR_HOST=http://localhost:$${BIGQUERY_EMULATOR_PORT:-9050} \
+	GCP_PROJECT_ID=deng-local GCS_RAW_BUCKET=deng-local-lake BIGQUERY_DATASET_PREFIX=cl_intelligence
+
+setup-cloud:  ## Install the cloud extra (Cloud Storage + BigQuery clients) into .venv
+	$(VENV)/bin/pip install -c constraints.txt -e ".[dev,cloud]"
+
+tf-init:  ## terraform init (provider build pinned by terraform/.terraform.lock.hcl)
+	$(TF) init
+
+tf-validate:  ## terraform fmt -check and validate - no cloud access needed
+	$(TF) fmt -check -recursive
+	$(TF) init -backend=false -input=false >/dev/null
+	$(TF) validate
+
+tf-plan:  ## Show what terraform would create or change (needs terraform/terraform.tfvars)
+	$(TF) plan
+
+tf-apply:  ## Create the bucket, the four datasets, the service account and its IAM
+	$(TF) apply
+
+tf-output:  ## Bucket, datasets, service account - and the lines to paste into .env
+	$(TF) output
+	@echo ""
+	@$(TF) output -raw env
+
+tf-destroy:  ## Remove the infrastructure again
+	$(TF) destroy
+
+cloud-init:  ## Create the BigQuery tables and views (idempotent)
+	$(PY) -m deng.cloud init
+
+cloud-ingest:  ## Ask every source, write every answer to the lake bucket (needs the API key)
+	$(PY) -m deng.cloud ingest
+
+cloud-load:  ## Load today's lake objects into the BigQuery raw tables
+	$(PY) -m deng.cloud load
+
+cloud-transform:  ## raw -> staging -> curated in BigQuery
+	$(PY) -m deng.cloud transform
+
+cloud-dq:  ## The data-quality checks against BigQuery
+	$(PY) -m deng.cloud dq
+
+cloud-run:  ## Daily sequence in the cloud: sources -> lake -> raw -> curated -> checks
+	$(PY) -m deng.cloud run
+
+cloud-run-samples:  ## The same from the committed samples (no API key needed)
+	FOOTBALL_DATA_COMPETITIONS=CL $(PY) -m deng.cloud init
+	FOOTBALL_DATA_COMPETITIONS=CL $(PY) -m deng.cloud run --from-samples
+
+cloud-backfill:  ## Ingest, load, transform a range: make cloud-backfill FROM=2026-12-01 TO=2026-12-03
+	$(PY) -m deng.cloud backfill --from $(FROM) --to $(TO)
+
+cloud-verify:  ## The verification queries against BigQuery
+	$(PY) -m deng.cloud verify
+
+# Waits until both answer, so the next command cannot race their start-up.
+cloud-emulators: docker-ready  ## Start local stand-ins for Cloud Storage and BigQuery
+	docker compose --profile cloud-emulators up -d gcs-emulator bigquery-emulator
+	@echo "waiting for the emulators..."
+	@for i in $$(seq 1 45); do \
+		$(PY) -c "import urllib.request as u; \
+u.urlopen('http://localhost:$${GCS_EMULATOR_PORT:-4443}/storage/v1/b', timeout=2); \
+u.urlopen('http://localhost:$${BIGQUERY_EMULATOR_PORT:-9050}/bigquery/v2/projects/deng-local/datasets', timeout=2)" \
+		2>/dev/null && { echo "Cloud Storage and BigQuery emulators are up."; exit 0; }; \
+		sleep 2; \
+	done; echo "the emulators did not answer - docker compose logs gcs-emulator bigquery-emulator"; exit 1
+
+# They keep everything in memory: stopping them is forgetting the demo data.
+cloud-emulators-down:  ## Stop the emulators
+	docker compose --profile cloud-emulators stop gcs-emulator bigquery-emulator
+
+cloud-demo: cloud-emulators  ## The whole cloud path without a Google account: init, sample run, verify
+	$(EMULATED) FOOTBALL_DATA_COMPETITIONS=CL $(PY) -m deng.cloud init
+	$(EMULATED) FOOTBALL_DATA_COMPETITIONS=CL $(PY) -m deng.cloud run --from-samples
+	$(EMULATED) $(PY) -m deng.cloud verify
+
+test-cloud:  ## Integration tests of the cloud path against the emulators (make cloud-emulators first)
+	$(PY) -m pytest -v -m cloud_emulator
+
+# Dagster in Docker against the emulators: the cloud job replays the samples.
+cloud-orchestrator-demo: cloud-emulators  ## Dagster with its cloud job pointed at the emulators
+	COMPOSE_STORAGE_EMULATOR_HOST=http://gcs-emulator:4443 \
+	COMPOSE_BIGQUERY_EMULATOR_HOST=http://bigquery-emulator:9050 \
+	GCP_PROJECT_ID=deng-local GCS_RAW_BUCKET=deng-local-lake INGEST_SOURCE=samples \
+		docker compose up -d --build postgres dagster-webserver dagster-daemon
+	@echo "Dagster UI: http://localhost:$${DAGSTER_PORT:-3000} - Jobs -> cloud_daily_pipeline,"
+	@echo "materialize the partition 2026-09-23 (the samples' day)."
 
 # --- Portable model-training dataset ----------------------------------------
 .PHONY: export dataset
