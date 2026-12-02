@@ -18,18 +18,23 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "deng"
 INGESTION_DIRS = [SRC / "sources", SRC / "ingestion"]
+# The cloud ingestion obeys the same rule: it reads the APIs, data/ and the
+# lake - never BigQuery's staging or curated datasets (ADR-007).
+CLOUD_INGESTION_FILES = [SRC / "cloud" / name for name in ("ingest.py", "lake.py", "lake_reads.py")]
 
 # Table references of the transformed layers, e.g. "curated.fact_match".
 FORBIDDEN = re.compile(r"\b(staging|curated)\.[a-z_]+")
+# ... and their BigQuery spelling, e.g. "{{ curated }}.fact_match".
+CLOUD_FORBIDDEN = re.compile(r"\{\{\s*(staging|curated)\s*\}\}")
 
 
 def offending_lines() -> list[str]:
     hits = []
-    for directory in INGESTION_DIRS:
-        for path in sorted(directory.rglob("*.py")):
-            for number, line in enumerate(path.read_text().splitlines(), start=1):
-                if FORBIDDEN.search(line):
-                    hits.append(f"{path.relative_to(SRC)}:{number}: {line.strip()}")
+    paths = [p for d in INGESTION_DIRS for p in sorted(d.rglob("*.py"))] + CLOUD_INGESTION_FILES
+    for path in paths:
+        for number, line in enumerate(path.read_text().splitlines(), start=1):
+            if FORBIDDEN.search(line) or CLOUD_FORBIDDEN.search(line):
+                hits.append(f"{path.relative_to(SRC)}:{number}: {line.strip()}")
     return hits
 
 
