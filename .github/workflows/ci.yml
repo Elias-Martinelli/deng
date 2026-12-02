@@ -144,5 +144,11 @@ jobs:
       - name: Cloud integration tests (run, rerun, rebuild from the lake, parity with PostgreSQL)
         run: python -m pytest -v -m cloud_emulator
 
+      # The test job runs without the cloud extra, so there the Dagster code
+      # location loads without the cloud job and its two tests skip. Here it
+      # loads with it.
+      - name: Dagster definitions with the cloud job
+        run: python -m pytest -v tests/test_orchestration.py
+
       - name: The reviewer's command - make cloud-demo
         run: make cloud-demo
