@@ -61,6 +61,13 @@ notebook = [
   "pandas>=2.2",
   "matplotlib>=3.9",
 ]
+# The cloud path of the final milestone (ADR-007): ingestion writes to a Cloud
+# Storage bucket, the warehouse is BigQuery. An extra, like the orchestrator, so
+# the local pipeline and its reviewers never install the Google client stack.
+cloud = [
+  "google-cloud-storage>=3.0,<4",
+  "google-cloud-bigquery>=3.25,<4",
+]
 
 # The src/ layout: the package lives in src/deng, so tests import the
 # *installed* package, not whatever happens to be in the working directory.

@@ -97,11 +97,11 @@ Minuten erklären können, und Dagsters Assets sind eins zu eins unsere Tabellen
 Der Vergleich mit vier Werkzeugen steht in ADR-002.
 
 **"Wie wisst ihr, ob die Daten stimmen?"**
-Wir behaupten es nicht, wir prüfen es nach jedem Lauf: 24 Prüfungen, deren
-Ergebnis in der Datenbank landet. Sechzehn davon sind kritisch und brechen den
-Lauf ab - zum Beispiel, wenn ein Formwert ein Spiel benutzt, das nach dem
-Anpfiff lag. Acht sind Warnungen und bleiben sichtbar, etwa ein Verein ohne
-Stadion. Wir haben das absichtlich nicht auf eine Folie genommen, weil es
+Wir behaupten es nicht, wir prüfen es nach jedem Lauf: 31 Prüfungen lokal und
+29 in BigQuery, deren Ergebnis in der Datenbank landet. Die kritischen (lokal 23,
+in BigQuery 20) brechen den Lauf ab - zum Beispiel, wenn ein Formwert ein Spiel
+benutzt, das nach dem Anpfiff lag. Die Warnungen bleiben sichtbar, etwa ein
+Verein ohne Stadion. Wir haben das absichtlich nicht auf eine Folie genommen, weil es
 Milestone 1 nicht verlangt - erklären können wir es.
 
 **"Dürft ihr diese Daten überhaupt verwenden?"**
@@ -110,3 +110,107 @@ OpenStreetMap unter ODbL - beide verlangen Namensnennung, die im Repository
 steht. Die Fussball-Schnittstelle und die Quoten nutzen wir im Gratis-Tarif für
 Lern- und Evaluationszwecke, mit Schlüsseln, die nie im Repository liegen. Wir
 scrapen nichts und wir veröffentlichen die Daten nicht weiter.
+
+## Finale Verteidigung: der Cloud-Pfad
+
+Ergänzt für den finalen Meilenstein. Die Entscheidungen dahinter stehen in
+[ADR-007](../adr/ADR-007-cloud-lake-and-warehouse.md), die Entwicklung seit
+v0.1 in [Architektur v1.0](../architecture/architecture-v1.0.md).
+
+**"Wo landen die Daten in der Cloud, und warum genau so?"**
+In einem Cloud-Storage-Bucket, ein Objekt pro Frage und Tag:
+`raw/<tabelle>/ingestion_date=<tag>/<schlüssel>.json`. Der Name ist für dieselbe
+Frage am selben Tag immer derselbe - das ist der gleiche Schlüssel wie der
+UNIQUE-Schlüssel lokal. Ein zweiter Lauf überschreibt das Objekt, ein neuer Tag
+legt ein neues an. Der Bucket ist versioniert: Ein überschriebenes Objekt bleibt
+30 Tage erhalten.
+
+**"Die Aufgabe verlangt, dass der Produktionspfad nicht lokal zwischenspeichert. Wie stellt ihr das sicher?"**
+Die Antwort geht von der Quelle in den Speicher und direkt in den Bucket. Auch
+die Planungsfragen - welche Spiele stehen an, wo ist das Stadion, wann haben wir
+zuletzt Quoten geholt - beantwortet der Bucket, nicht PostgreSQL und nicht
+BigQuery-Staging. Der Architekturtest `test_layering.py` prüft das für beide Pfade.
+
+**"Was passiert, wenn ihr den Cloud-Lauf zweimal am selben Tag startet?"**
+Gar nichts Neues. Die Objekte bekommen dieselben Namen, der Load ersetzt die
+Tagespartition in einer Transaktion, und jede Transformationsdatei ersetzt genau
+den Teil der Tabelle, der ihr gehört. Ein Integrationstest lässt den Tag zweimal
+laufen und vergleicht alle Zeilenzahlen - auch über Dagster.
+
+**"Warum Load Jobs und keine External Tables?"**
+External Tables lesen den Bucket bei jeder Abfrage neu und können keinen Tag
+ersetzen. Load Jobs sind gratis, und mit "landen, dann Partition tauschen" ist
+das Nachladen eines Tages idempotent. Die ganze Rohzone lässt sich jederzeit aus
+dem Bucket neu aufbauen: `python -m deng.cloud load --all`.
+
+**"Warum kein MERGE?"**
+Weil wir den aktuellen Stand ohnehin bei jedem Lauf vollständig neu berechnen:
+Die Form hängt von allen früheren Spielen ab. Ein MERGE würde also jede Zeile
+aktualisieren. Löschen und Einfügen des eigenen Tabellenteils in einer
+Transaktion ist einfacher und beim Rerun leichter zu begründen.
+
+**"Erklärt eure Partitionierung."**
+Nach den Fragen, die an die Daten gestellt werden. Spiele nach Monat des
+Spieldatums: Eine Saison sind etwa zehn Partitionen, Tagespartitionen hätten nur
+eine Handvoll Zeilen. Prognose und Snapshot nach Tag, weil jeder Lauf genau seine
+Partition schreibt und man "was wussten wir am Tag D" abfragt. Der Snapshot ist
+zusätzlich nach `days_to_kickoff` geclustert, für "alle Spiele sieben Tage vor
+Anpfiff". Kleine Tabellen partitionieren wir gar nicht.
+
+**"Was ist der Grain von `fact_match_snapshot`, und warum ist das eure Trainingstabelle?"**
+Eine Zeile pro Spiel, das zum Zeitpunkt des Laufs noch nicht angepfiffen war, pro
+Lauftag. Ein Modell muss lernen mit dem, was N Tage vor dem Spiel bekannt war.
+`WHERE days_to_kickoff = 7` ergibt genau diese Trainingsmenge; das Label kommt
+später über die View `training_snapshot` dazu.
+
+**"Wie verhindert der Snapshot Leakage, auch wenn ihr ihn neu aufbaut?"**
+Jede Eingabe ist auf das begrenzt, was der Bucket am Ende des Lauftages hatte -
+nie auf die heutigen Tabellen. Vier kritische Prüfungen rechnen das nach, unter
+anderem: Keine Form zählt mehr Spiele, als bis zum Ende des Snapshot-Tages
+gespielt waren.
+
+**"Wo ist euer Service-Account-Key?"**
+Es gibt keinen. Terraform legt das Service-Konto an, und wer die Pipeline
+betreibt, übernimmt es per Impersonation mit kurzlebigen Tokens. Das Konto darf
+nur Objekte in einem Bucket schreiben, Tabellen in vier Datasets ändern und Jobs
+starten - sonst nichts.
+
+**"Was macht Terraform, und was bewusst nicht?"**
+Bucket, vier Datasets, Service-Konto und die Rechte. Die Tabellen nicht: Die
+legt `make cloud-init` aus den SQL-Dateien an, die sich mit dem Code ändern. Die
+Infrastruktur ändert sich selten, das Schema mit jeder Transformation.
+
+**"Wie testet ihr die Cloud ohne Google-Konto - und was beweist das nicht?"**
+Mit Emulatoren für Cloud Storage und BigQuery in Docker Compose; CI lässt den
+ganzen Pfad darauf laufen und vergleicht das BigQuery-Ergebnis mit dem aus
+PostgreSQL. Der Emulator ist aber nicht BigQuery: Rechte, Regionen,
+Partition-Pruning und Kosten prüft er nicht. Dafür ist das Runbook für unser
+echtes Projekt da.
+
+**"Was passiert, wenn BigQuery mitten in der Transformation ausfällt?"**
+Jede Kette ist eine Transaktion. BigQuery rollt sie zurück, das alte Produkt
+bleibt stehen. Vorübergehende Fehler wiederholt Dagster nach 1, 2 und 4
+Minuten; ein Syntax- oder Rechtefehler bricht sofort ab, weil eine Wiederholung
+nichts ändert.
+
+**"Was kostet das?"**
+Im Gratis-Kontingent, geschätzt aus den gemessenen Antwortgrössen: unter 1 GB
+Rohdaten pro Saison und Wettbewerb, ein Lauf liest die Rohzone einmal - mit acht
+Ligen nach einer Saison einige zehn GB im Monat, weit unter 1 TB. Load Jobs sind
+gratis. Die echten Bytes misst das Runbook.
+
+**"Und bei hundertmal so vielen Daten?"**
+Dann wird der tägliche Neuaufbau teuer, weil er die ganze Rohzone liest. Der
+nächste Schritt wäre, nur die neueste Antwort pro Frage zu lesen oder Staging
+inkrementell pro Partition zu bauen. Die Ablage im Bucket und die Partitionen
+müssten nicht ändern.
+
+**"Warum läuft der Cloud-Job um 06:30 und nicht um 06:00?"**
+Weil beide Jobs dieselbe Fussball-Schnittstelle fragen, und ihr Limit von zehn
+Anfragen pro Minute gilt pro Konto, nicht pro Job.
+
+**"Was würdet ihr als Nächstes ändern?"**
+Den Orchestrator selbst in die Cloud bringen, etwa als Cloud-Run-Job mit
+Cloud Scheduler - am Code ändert das nichts. Dann eine Benachrichtigung bei
+einem fehlgeschlagenen Lauf und das breite Multi-Liga-Exportprodukt nach
+BigQuery portieren.

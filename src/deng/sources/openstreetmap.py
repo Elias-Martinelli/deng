@@ -128,9 +128,17 @@ class VenueRequest:
 
 def plan(connection: psycopg.Connection) -> list[VenueRequest]:
     """Clubs whose stadium is not stored yet (usually none after the first run)."""
-    stored = _stored_team_ids(connection)
+    return plan_requests(raw_reads.clubs(connection), _stored_team_ids(connection))
+
+
+def plan_requests(clubs: list[raw_reads.Club], stored: set[int]) -> list[VenueRequest]:
+    """The lookups for every club without a stored answer - pure, shared by both targets.
+
+    The local raw zone (`plan`) and the cloud lake (deng.cloud.ingest) only
+    differ in where `clubs` and `stored` come from.
+    """
     requests_: list[VenueRequest] = []
-    for club in raw_reads.clubs(connection):
+    for club in clubs:
         if club.team_id in stored:
             continue
         country_code, timezone = COUNTRIES.get(club.country or "", ("", ""))
@@ -242,7 +250,7 @@ def ingest(
     session = session or requests.Session()
     stored = 0
     for index, request in enumerate(plan(connection)):
-        status, note, payload, url = _resolve(request, session, from_samples, index, pause_seconds)
+        status, note, payload, url = resolve(request, session, from_samples, index, pause_seconds)
         store(connection, request, url, payload, ingestion_date, run_id, status, note)
         # Each stadium is independent and fetched once. Keep successful answers
         # if a later request fails, so the next run resumes at missing clubs.
@@ -253,7 +261,7 @@ def ingest(
     return stored
 
 
-def _resolve(
+def resolve(
     request: VenueRequest,
     session: requests.Session,
     from_samples: bool,

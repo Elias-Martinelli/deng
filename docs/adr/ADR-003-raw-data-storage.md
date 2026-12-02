@@ -10,6 +10,13 @@ table per *source* (`raw.football_data`, `raw.open_meteo`, `raw.odds_api`,
 because the intraday history is the point of that source
 ([ADR-005](ADR-005-bookmaker-odds-source.md)).
 
+The cloud row was refined in [ADR-007](ADR-007-cloud-lake-and-warehouse.md):
+objects are named `raw/<table>/ingestion_date=<day>/<key>.json` with a key that
+is **deterministic per question and day** instead of `<run_id>.json`, so a rerun
+overwrites the day's answer exactly like the local upsert, and BigQuery loads
+the lake with load jobs into partitioned raw tables rather than reading it
+through external tables.
+
 ## Context
 
 The football API's free tier serves the current season only and overwrites

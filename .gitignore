@@ -235,7 +235,7 @@ gcp-key*.json
 
 # Terraform state, plans and provider caches
 .terraform/
-.terraform.lock.hcl
+# .terraform.lock.hcl is committed on purpose: it pins the provider build.
 *.tfstate
 *.tfstate.*
 *.tfplan

@@ -1,8 +1,9 @@
-# Three images from one file (multi-stage build):
+# Four images from one file (multi-stage build):
 #   pipeline      the batch job itself - `python -m deng.pipeline <command>`
 #   app           pipeline + Streamlit, the viewer
-#   orchestrator  pipeline + Dagster, the scheduler
-# Each later stage starts FROM the pipeline stage, so all three run the same
+#   cloud         pipeline + Google clients - `python -m deng.cloud <command>`
+#   orchestrator  pipeline + Dagster (+ the Google clients), the scheduler
+# Each later stage starts FROM the pipeline stage, so all four run the same
 # code; only what is installed on top differs. Compose picks a stage with
 # `target:`.
 #
@@ -72,13 +73,26 @@ ENTRYPOINT ["streamlit", "run", "app/streamlit_app.py", \
             "--browser.gatherUsageStats=false"]
 CMD []
 
+# --- Cloud path (ADR-007) ----------------------------------------------------
+# The pipeline plus the Google Cloud Storage and BigQuery clients:
+# `docker compose run --rm cloud-pipeline <command>` = `python -m deng.cloud <command>`.
+# Credentials are never baked in: Application Default Credentials are mounted
+# read-only by Compose (GCLOUD_CONFIG_DIR), or the emulators need none.
+FROM pipeline AS cloud
+USER root
+RUN pip install --no-cache-dir -c constraints.txt ".[cloud]"
+USER pipeline
+ENTRYPOINT ["python", "-m", "deng.cloud"]
+CMD ["--help"]
+
 # --- Orchestrator (Dagster webserver and daemon) -----------------------------
 # Built on the pipeline stage, so a scheduled run executes the very code the
 # `pipeline` image runs by hand. Which process starts (webserver or daemon) is
 # chosen by the Compose service.
 FROM pipeline AS orchestrator
 USER root
-RUN pip install --no-cache-dir -c constraints.txt ".[orchestrator]"
+# The cloud extra too: the cloud job lives in the same code location.
+RUN pip install --no-cache-dir -c constraints.txt ".[orchestrator,cloud]"
 ENV DAGSTER_HOME=/opt/dagster/dagster_home
 COPY orchestrator/dagster.yaml orchestrator/workspace.yaml /opt/dagster/dagster_home/
 RUN chown -R pipeline:pipeline /opt/dagster /app

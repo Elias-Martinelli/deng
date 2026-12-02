@@ -39,6 +39,23 @@ Two questions decide each row:
 | 15 | **A CRITICAL data-quality check fails** | permanent | Results are persisted to `meta.dq_results` first, then `make run` / `make dq` exits 1 and the Dagster run fails without retry. A WARNING is recorded and shown, nothing more | [`quality/checks.py`](../src/deng/quality/checks.py) | `test_a_critical_violation_is_detected`, `test_run_step_fails_on_a_non_zero_exit_code` |
 | 16 | **Nothing stored for the date**: `transform` for a day without football answers (a typo, or a plain `transform` after a sample ingest, which stores under the samples' own day) | permanent | `NothingToTransform` before any table is touched: run `FAILED` with the reason, exit 1, and the message names the newest day that has answers. Before, this case "succeeded" with zero rows | `pipeline.require_football_answers` | `test_transform_on_an_empty_day_fails_and_names_the_newest_day`, `test_the_sample_steps_one_by_one_equal_the_one_step_run` |
 
+## The cloud path (ADR-007)
+
+The same sources and contracts, so #1-#6 and #9-#13 behave identically on the
+cloud path (`python -m deng.cloud`). What is new is where things are stored:
+
+| # | What happens | Kind | Behaviour | Where | Proven by |
+|---|---|---|---|---|---|
+| C1 | **Cloud Storage or BigQuery answers 429 / 5xx**, or the network to Google drops | transient | The Google clients retry a request themselves; what still fails propagates and Dagster retries the asset after 1 → 2 → 4 min. Every write is idempotent, so a retry repeats nothing twice | `deng.cloud.clients.transient_errors`, `deng.orchestration.cloud.run_cloud_step` | `test_the_cloud_steps_retry_only_transient_errors` |
+| C2 | **400 bad SQL, 403 missing permission, 404 missing bucket or dataset** | permanent | `Failure(allow_retries=False)`: a retry cannot add a permission. A missing dataset says which `make` target creates it | `run_cloud_step`, `Warehouse.ensure_datasets` | `test_the_cloud_steps_retry_only_transient_errors` |
+| C3 | **Schema drift** in a football or forecast answer | permanent | The whole day is validated before its first object is written: nothing of that day reaches the lake (the local rollback, as a write order) | `deng.cloud.ingest.ingest_football`, `ingest_weather` | `test_a_contract_violation_leaves_no_object_of_the_day` |
+| C4 | **A write to the bucket fails half-way** through a day | transient | Objects are written one by one; what was written is a complete answer (one upload per object, no partial object). The rerun overwrites the same names, and `load` replaces the day's partition from what is there | `Lake.put_answer` | `test_a_rerun_of_the_same_day_leaves_the_lake_as_it_was` |
+| C5 | **The load fails** between landing and swap | transient / permanent | The swap is one transaction (delete the day's partition, insert the landing rows): it lands completely or not at all; the previous partition stays | `Warehouse.load_raw` | `test_the_raw_zone_can_be_rebuilt_from_the_bucket_alone` |
+| C6 | **A transformation statement fails** | permanent | Each chain is one multi-statement transaction; BigQuery rolls it back, the previous product stays, run `FAILED` | `Warehouse.run_chain` | `test_a_rerun_of_the_same_day_changes_nothing` (same boundary) |
+| C7 | **A CRITICAL check fails** | permanent | Results are persisted to `<prefix>_meta.dq_results` first, then exit 1 / Dagster failure without retry | `deng.cloud.quality.run_checks`, `command_dq` | `test_the_checks_ran_and_no_critical_one_failed` |
+| C8 | **The cloud path is not configured** (no project or bucket) | configuration | One sentence naming `make tf-apply` / `make cloud-demo`, exit 1; in Dagster a failure without retry, and the cloud schedule stays STOPPED | `Settings.require_cloud`, `cloud_is_configured` | `test_the_cloud_pipeline_is_one_job_of_four_assets_on_the_same_partitions` |
+| C9 | **Process killed** mid-run | — | The step's run row stays `RUNNING` in `<prefix>_meta.pipeline_runs`; `make cloud-verify` flags it after an hour. Rerunning the date is safe | `deng.cloud.run_log`, `sql/bigquery/verify/020_run_log.sql` | verification check *no run left hanging in RUNNING* |
+
 ## Reruns after a failure
 
 Every row above ends the same way: fix the cause, then rerun the same date.
@@ -50,6 +67,11 @@ Every row above ends the same way: fix the cause, then rerun the same date.
   (`test_rerun_for_an_older_date_does_not_overwrite_newer_data`).
 * **Backfill:** one date at a time; a failing date is counted and the range goes
   on (`command_backfill`), so one bad day cannot block nine good ones.
+* **Cloud:** the object name is the same for the same question and day (a rerun
+  overwrites), the load replaces the day's partition, and every transformation
+  file replaces the table slice it owns - the whole table for current state, the
+  run's partition for history (`test_a_rerun_of_the_same_day_changes_nothing`,
+  also through Dagster: `test_the_dagster_cloud_job_runs_the_same_pipeline`).
 
 ## What is not covered
 
@@ -72,4 +94,11 @@ Every row above ends the same way: fix the cause, then rerun the same date.
   breaking a statement on purpose.
 * **Alerting.** A failure is visible in the run log, the exit code and the
   Dagster UI, but nobody is notified. For a daily batch with a person looking
-  at it, that is enough; in the cloud version a failed run should page.
+  at it, that is enough; once the orchestrator runs in Google Cloud, a failed
+  run should page (a log-based alert on `meta.pipeline_runs`).
+* **A stale object in the lake.** If an answer is deleted from the bucket, its
+  partition in BigQuery keeps the row until the day is reloaded. Nothing in the
+  pipeline deletes objects; versioning keeps overwritten ones for 30 days.
+* **Transactions on the emulator.** The BigQuery emulator executes a failed
+  transaction's earlier statements instead of rolling them back. The rollback
+  claims (C5, C6) rest on BigQuery's documented behaviour, not on a test.

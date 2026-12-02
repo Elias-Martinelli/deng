@@ -60,11 +60,25 @@ x-orchestrator: &orchestrator
     ODDS_WATCH_HOURS_BEFORE_KICKOFF: ${ODDS_WATCH_HOURS_BEFORE_KICKOFF:-48}
     ODDS_WATCH_MATCH_IDS: ${ODDS_WATCH_MATCH_IDS:-}
     ODDS_QUOTA_RESERVE: ${ODDS_QUOTA_RESERVE:-50}
+    # The cloud job (ADR-007): the project, bucket and datasets Terraform made.
+    GCP_PROJECT_ID: ${GCP_PROJECT_ID:-}
+    GCP_REGION: ${GCP_REGION:-europe-west6}
+    GCS_RAW_BUCKET: ${GCS_RAW_BUCKET:-}
+    BIGQUERY_DATASET_PREFIX: ${BIGQUERY_DATASET_PREFIX:-cl_intelligence}
+    # Empty = real Google Cloud. `make cloud-orchestrator-demo` points them at
+    # the emulators, which inside this network answer under their service names.
+    STORAGE_EMULATOR_HOST: ${COMPOSE_STORAGE_EMULATOR_HOST:-}
+    BIGQUERY_EMULATOR_HOST: ${COMPOSE_BIGQUERY_EMULATOR_HOST:-}
   volumes:
     - ./sql:/app/sql:ro
     - ./data/sample:/app/data/sample:ro
     - ./data/context:/app/data/context:ro
     - ./data/processed:/app/data/processed
+    # Application Default Credentials for the cloud job, read-only: set
+    # GCLOUD_CONFIG_DIR=~/.config/gcloud after `gcloud auth application-default
+    # login --impersonate-service-account=...` (terraform/README.md). The
+    # default is an empty, git-ignored folder - no credentials, no cloud.
+    - ${GCLOUD_CONFIG_DIR:-./.gcloud}:/home/pipeline/.config/gcloud:ro
   networks: [deng]
 
 services:
@@ -184,6 +198,67 @@ services:
       - ./sql:/app/sql:ro
     networks: [deng]
     profiles: ["app"]     # started with: docker compose --profile app up -d
+
+  cloud-pipeline:
+    # The cloud path in a container: `docker compose run --rm cloud-pipeline
+    # run --from-samples` = `python -m deng.cloud run --from-samples`.
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: cloud
+    image: deng-cloud:local
+    environment:
+      FOOTBALL_DATA_API_KEY: ${FOOTBALL_DATA_API_KEY:-}
+      FOOTBALL_DATA_COMPETITION: ${FOOTBALL_DATA_COMPETITION:-CL}
+      FOOTBALL_DATA_COMPETITIONS: ${FOOTBALL_DATA_COMPETITIONS:-}
+      FOOTBALL_DATA_SEASONS: ${FOOTBALL_DATA_SEASONS:-}
+      ODDS_API_KEY: ${ODDS_API_KEY:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      GCP_PROJECT_ID: ${GCP_PROJECT_ID:-}
+      GCP_REGION: ${GCP_REGION:-europe-west6}
+      GCS_RAW_BUCKET: ${GCS_RAW_BUCKET:-}
+      BIGQUERY_DATASET_PREFIX: ${BIGQUERY_DATASET_PREFIX:-cl_intelligence}
+      STORAGE_EMULATOR_HOST: ${COMPOSE_STORAGE_EMULATOR_HOST:-}
+      BIGQUERY_EMULATOR_HOST: ${COMPOSE_BIGQUERY_EMULATOR_HOST:-}
+    volumes:
+      - ./sql:/app/sql:ro
+      - ./data/sample:/app/data/sample:ro
+      - ${GCLOUD_CONFIG_DIR:-./.gcloud}:/home/pipeline/.config/gcloud:ro
+    networks: [deng]
+    profiles: ["tools"]
+
+  # --- Local stand-ins for Google Cloud (`make cloud-emulators`) -------------
+  # So the cloud path runs without a Google account: a reviewer, CI and the
+  # integration tests use these. Versions pinned to the ones the tests ran on.
+  # In memory: `make cloud-emulators-down` forgets everything, and a rerun of
+  # `make cloud-demo` rebuilds it from the samples.
+  gcs-emulator:
+    image: fsouza/fake-gcs-server:1.56.1
+    container_name: deng-gcs-emulator
+    # http, in memory; the external URL is what the host's client library is
+    # sent back to for uploads.
+    command: ["-scheme", "http", "-port", "4443", "-backend", "memory",
+              "-external-url", "http://localhost:${GCS_EMULATOR_PORT:-4443}",
+              "-public-host", "localhost:${GCS_EMULATOR_PORT:-4443}"]
+    ports:
+      - "${GCS_EMULATOR_PORT:-4443}:4443"
+    networks: [deng]
+    profiles: ["cloud-emulators"]
+
+  bigquery-emulator:
+    image: ghcr.io/goccy/bigquery-emulator:0.8.1
+    container_name: deng-bigquery-emulator
+    # The image is built for amd64 only; on Apple silicon Docker emulates it.
+    platform: linux/amd64
+    command: ["--project=deng-local", "--log-level=warn"]
+    environment:
+      # Load jobs read gs:// URIs from the GCS emulator, as BigQuery reads the bucket.
+      STORAGE_EMULATOR_HOST: http://gcs-emulator:4443
+    depends_on: [gcs-emulator]
+    ports:
+      - "${BIGQUERY_EMULATOR_PORT:-9050}:9050"
+    networks: [deng]
+    profiles: ["cloud-emulators"]
 
   dagster-webserver:
     <<: *orchestrator

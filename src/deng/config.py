@@ -107,14 +107,70 @@ class Settings(BaseSettings):
     local_raw_dir: Path = Path("data/raw")
     log_level: str = "INFO"
 
-    # --- Google Cloud (final milestone) ------------------------------------
-    # Declared now so .env.example documents them from the start; read by the
-    # cloud path in the final milestone. europe-west6 is Zurich: data stays in
-    # Switzerland and latency from HSLU is lowest.
+    # --- Google Cloud (final milestone, ADR-007) ---------------------------
+    # The cloud path (`python -m deng.cloud`): ingestion writes the data lake
+    # bucket, the warehouse is BigQuery. Terraform creates both and prints these
+    # values (`make tf-output`). europe-west6 is Zurich: data stays in
+    # Switzerland, and bucket and datasets must share one location anyway.
     gcp_project_id: str = ""
     gcp_region: str = "europe-west6"
     gcs_raw_bucket: str = ""
-    bigquery_dataset: str = "cl_intelligence"
+    # Four datasets, one per zone: <prefix>_raw, _staging, _curated, _meta.
+    bigquery_dataset_prefix: str = "cl_intelligence"
+    # Local emulators instead of Google Cloud (fake-gcs-server and
+    # bigquery-emulator, `make cloud-emulators`): a reviewer without a Google
+    # account can run the cloud path end to end. Empty = the real services.
+    storage_emulator_host: str = ""
+    bigquery_emulator_host: str = ""
+
+    @field_validator("gcp_project_id")
+    @classmethod
+    def validate_project_id(cls, value: str) -> str:
+        """A Google Cloud project ID, or empty while the cloud path is not configured."""
+        if value and not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", value):
+            raise ValueError("GCP_PROJECT_ID must be a project ID: 6-30 lowercase letters/digits/-")
+        return value
+
+    @field_validator("gcs_raw_bucket")
+    @classmethod
+    def validate_bucket(cls, value: str) -> str:
+        """A bucket name, never a gs:// URL or a path - it is put into object URIs."""
+        if value and not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]", value):
+            raise ValueError(
+                "GCS_RAW_BUCKET must be a bucket name (3-63 lowercase letters, digits, . _ -), "
+                "without gs://"
+            )
+        return value
+
+    @field_validator("bigquery_dataset_prefix")
+    @classmethod
+    def validate_dataset_prefix(cls, value: str) -> str:
+        """Dataset names become SQL identifiers, so only letters, digits and _ pass."""
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,60}", value):
+            raise ValueError("BIGQUERY_DATASET_PREFIX may contain letters, digits and _ only")
+        return value
+
+    @property
+    def uses_cloud_emulators(self) -> bool:
+        """True when the cloud path talks to the local emulators, not Google Cloud."""
+        return bool(self.storage_emulator_host or self.bigquery_emulator_host)
+
+    def require_cloud(self) -> None:
+        """Fail with an actionable message when the cloud path is not configured."""
+        missing = [
+            name
+            for name, value in (
+                ("GCP_PROJECT_ID", self.gcp_project_id),
+                ("GCS_RAW_BUCKET", self.gcs_raw_bucket),
+            )
+            if not value
+        ]
+        if missing:
+            raise ValueError(
+                f"{' and '.join(missing)} not set. Create the infrastructure with "
+                "`make tf-apply` and paste `make tf-output` into .env - or run against the "
+                "local emulators with `make cloud-emulators` (see README, Google Cloud)."
+            )
 
     @field_validator("team_context_csv_path", mode="before")
     @classmethod
