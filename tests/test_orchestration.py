@@ -23,7 +23,11 @@ from deng.sources.http import ApiError, RetryableApiError  # noqa: E402
 
 
 def test_definitions_load_with_one_asset_per_table():
-    keys = {"/".join(k.path) for k in defs.resolve_asset_graph().get_all_asset_keys()}
+    keys = {
+        "/".join(k.path)
+        for k in defs.resolve_asset_graph().get_all_asset_keys()
+        if k.path[0] != "cloud"
+    }
     assert keys == {
         "raw/football_data",
         "staging/matches",
@@ -51,6 +55,40 @@ def test_definitions_load_with_one_asset_per_table():
         "curated/team_match_features",
         "curated/match_training_features",
     }
+
+
+def test_the_cloud_pipeline_is_one_job_of_four_assets_on_the_same_partitions():
+    pytest.importorskip("google.cloud.bigquery", reason="cloud extra not installed")
+    keys = {
+        "/".join(k.path)
+        for k in defs.resolve_asset_graph().get_all_asset_keys()
+        if k.path[0] == "cloud"
+    }
+    assert keys == {"cloud/lake", "cloud/raw", "cloud/curated", "cloud/dq_results"}
+    job = defs.resolve_job_def("cloud_daily_pipeline")
+    assert job.partitions_def == daily_partitions
+    # Half an hour after the local job: both share football-data.org's rate limit.
+    schedule = defs.resolve_schedule_def("cloud_daily_pipeline_schedule")
+    assert schedule.cron_schedule == "30 6 * * *"
+
+
+def test_the_cloud_steps_retry_only_transient_errors():
+    pytest.importorskip("google.cloud.bigquery", reason="cloud extra not installed")
+    from google.api_core.exceptions import BadRequest, ServiceUnavailable
+
+    from deng.orchestration.cloud import run_cloud_step
+
+    def bigquery_busy():
+        raise ServiceUnavailable("backend error")
+
+    def bad_sql():
+        raise BadRequest("Syntax error")
+
+    with pytest.raises(ServiceUnavailable):
+        run_cloud_step("transform", bigquery_busy)
+    with pytest.raises(dg.Failure) as caught:
+        run_cloud_step("transform", bad_sql)
+    assert caught.value.allow_retries is False
 
 
 def test_odds_refresh_runs_on_its_own_unpartitioned_job():

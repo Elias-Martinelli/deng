@@ -32,7 +32,7 @@ import dagster as dg
 import psycopg
 from dagster import AssetExecutionContext
 
-from deng import pipeline
+from deng import cloud, pipeline
 from deng.clock import pipeline_today
 from deng.config import get_settings
 from deng.database import PipelineRun, connect
@@ -604,19 +604,35 @@ odds_refresh_schedule = dg.ScheduleDefinition(
     default_status=dg.DefaultScheduleStatus.RUNNING,
 )
 
+LOCAL_ASSETS = [
+    raw_football_data,
+    curated_model,
+    team_crests,
+    raw_osm_venues,
+    raw_open_meteo,
+    weather_model,
+    raw_odds_api,
+    odds_model,
+    training_dataset,
+    data_quality,
+]
+
+
+# The cloud path (ADR-007) joins the same code location when its extra is
+# installed - the orchestrator image installs it. Same partitions, same retry
+# policy; its schedule starts only when a project and a bucket are configured.
+if cloud.extra_installed():
+    from deng.orchestration.cloud import build_cloud_definitions
+
+    CLOUD_ASSETS, cloud_daily_pipeline, cloud_daily_schedule = build_cloud_definitions(
+        daily_partitions, TRANSIENT_RETRY
+    )
+    CLOUD_JOBS, CLOUD_SCHEDULES = [cloud_daily_pipeline], [cloud_daily_schedule]
+else:  # pragma: no cover - depends on the installed extras
+    CLOUD_ASSETS, CLOUD_JOBS, CLOUD_SCHEDULES = [], [], []
+
 defs = dg.Definitions(
-    assets=[
-        raw_football_data,
-        curated_model,
-        team_crests,
-        raw_osm_venues,
-        raw_open_meteo,
-        weather_model,
-        raw_odds_api,
-        odds_model,
-        training_dataset,
-        data_quality,
-    ],
-    jobs=[daily_pipeline, odds_refresh],
-    schedules=[daily_schedule, odds_refresh_schedule],
+    assets=[*LOCAL_ASSETS, *CLOUD_ASSETS],
+    jobs=[daily_pipeline, odds_refresh, *CLOUD_JOBS],
+    schedules=[daily_schedule, odds_refresh_schedule, *CLOUD_SCHEDULES],
 )
