@@ -58,7 +58,21 @@ def storage_client(settings: Settings) -> storage.Client:
             credentials=AnonymousCredentials(),
             client_options={"api_endpoint": settings.storage_emulator_host},
         )
-    return storage.Client(project=settings.gcp_project_id)
+    return without_connection_reuse(storage.Client(project=settings.gcp_project_id))
+
+
+def without_connection_reuse(client: storage.Client) -> storage.Client:
+    """Ask Cloud Storage for a new connection on every request.
+
+    By default the client keeps one connection open and sends every request of
+    a run through it. In Google Cloud Shell that connection gets slower with
+    each request - 0.4 s, then 3 s, then 40 s for the same 80 KB object - until
+    a read times out and the step fails (docs/cloud-runbook.md, Troubleshooting).
+    A fresh connection per request costs one TLS handshake (about 0.1 s) and
+    never stalls; for a batch run of a few hundred requests that is seconds.
+    """
+    client._http.headers["Connection"] = "close"
+    return client
 
 
 def bigquery_client(settings: Settings) -> bigquery.Client:

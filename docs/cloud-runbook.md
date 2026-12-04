@@ -135,3 +135,6 @@ empty, unless `force_destroy = true` is set in `terraform.tfvars`.
 | `Cannot read and write in different locations` | bucket and datasets in different regions | keep `GCP_REGION` = Terraform's `region` (default `europe-west6`) |
 | `DML over table … is not supported` | the BigQuery sandbox (no billing) | enable billing on the project |
 | `GCP_PROJECT_ID and GCS_RAW_BUCKET not set` | `.env` misses the `tf-output` block | step 1, last command |
+| `403 … does not have serviceusage.services.use` (Cloud Shell) | Cloud Shell sets `GOOGLE_CLOUD_QUOTA_PROJECT`, so every request names a quota project the service account may not use | `unset GOOGLE_CLOUD_QUOTA_PROJECT` in every new Cloud Shell tab |
+| `storage.googleapis.com … Read timed out` after a few successful steps (Cloud Shell) | one reused connection to Cloud Storage gets slower with every request | fixed in the code: the storage client opens a connection per request (`deng.cloud.clients.without_connection_reuse`); pull the latest `main` |
+| `terraform: command not found` (Cloud Shell) | Cloud Shell no longer ships Terraform | install the binary into `~/bin` from [releases.hashicorp.com](https://releases.hashicorp.com/terraform/) - it survives between sessions |
