@@ -35,7 +35,8 @@ PY := $(if $(wildcard $(VENV)/bin/python),$(VENV)/bin/python,python3)
 .PHONY: help setup setup-app lock test test-integration lint format explore doctor clean \
         up down logs ps psql init ingest ingest-samples transform dq run run-samples odds \
         backfill verify docker-ingest docker-app reset app notebook \
-        setup-orchestrator orchestrator dagster-dev dagster-backfill venues docker-ready \
+        setup-orchestrator orchestrator dagster-dev dagster-backfill dagster-cloud-run \
+        dagster-status venues docker-ready \
         setup-cloud tf-init tf-validate tf-plan tf-apply tf-output tf-destroy \
         cloud-init cloud-ingest cloud-load cloud-transform cloud-dq cloud-run cloud-run-samples \
         cloud-backfill cloud-verify cloud-emulators cloud-emulators-down cloud-demo test-cloud \
@@ -201,6 +202,20 @@ dagster-dev:  ## Run Dagster locally without Docker (needs setup-orchestrator an
 dagster-backfill: docker-ready  ## Backfill through Dagster: make dagster-backfill FROM=2026-09-15 TO=2026-09-17
 	docker compose exec dagster-webserver dagster job backfill -j daily_pipeline \
 		--from $(FROM) --to $(TO) -w /opt/dagster/dagster_home/workspace.yaml --noprompt
+
+# The run the schedule starts at 06:30, started once by hand for one day - the
+# same as "Materialize all" on the job in the UI. The daemon executes it; follow
+# it in the UI or with `make dagster-status`. "Today" is the pipeline's day
+# (Europe/Zurich, deng.clock), not the machine's.
+dagster-cloud-run: docker-ready  ## The cloud job once through Dagster: make dagster-cloud-run [DATE=2026-12-04], default today
+	docker compose exec dagster-webserver dagster job backfill -j cloud_daily_pipeline \
+		--partitions $(or $(DATE),$$(TZ=Europe/Zurich date +%F)) \
+		-w /opt/dagster/dagster_home/workspace.yaml --noprompt
+
+dagster-status:  ## Dagster's running schedules and its five newest runs with their status
+	docker compose exec dagster-webserver dagster schedule list --running \
+		-w /opt/dagster/dagster_home/workspace.yaml
+	docker compose exec dagster-webserver dagster run list --limit 5
 
 # --- Consumers of the data product -------------------------------------------
 

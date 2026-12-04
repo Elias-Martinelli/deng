@@ -60,15 +60,21 @@ make cloud-verify
 
 ## 5. Orchestrated
 
-In `.env`: `GCLOUD_CONFIG_DIR=<absolute path of ~/.config/gcloud>`, then
+The containers read the impersonation login of step 2 from the gcloud folder.
+In `.env`, set `GCLOUD_CONFIG_DIR` to its absolute path - on a laptop
+`~/.config/gcloud`, in Cloud Shell a folder under `/tmp` that changes with every
+session:
 
 ```bash
-make orchestrator           # Dagster UI: http://localhost:3000
+sed -i "s|^GCLOUD_CONFIG_DIR=.*|GCLOUD_CONFIG_DIR=$(gcloud info --format='value(config.paths.global_config_dir)')|" .env
+make orchestrator           # Dagster UI: http://localhost:3000 (Cloud Shell: Web Preview, port 3000)
+make dagster-status         # cloud_daily_pipeline_schedule is listed as running
+make dagster-cloud-run      # today's partition of cloud_daily_pipeline, once (DATE=... for another day)
+make dagster-status         # the run: STARTED, then SUCCESS (15-25 min with eight leagues)
 ```
 
-`cloud_daily_pipeline_schedule` shows RUNNING (a project and a bucket are
-configured). Materialize today's partition of `cloud_daily_pipeline` once by
-hand.
+`cloud_daily_pipeline_schedule` runs because a project and a bucket are
+configured; `dagster-cloud-run` starts by hand the run it would start at 06:30.
 
 ## 6. Prove the claims with queries
 
