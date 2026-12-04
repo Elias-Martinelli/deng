@@ -212,10 +212,13 @@ dagster-cloud-run: docker-ready  ## The cloud job once through Dagster: make dag
 		--partitions $(or $(DATE),$$(TZ=Europe/Zurich date +%F)) \
 		-w /opt/dagster/dagster_home/workspace.yaml --noprompt
 
+# `dagster run list` prints no status, so the runs come from the instance itself.
 dagster-status:  ## Dagster's running schedules and its five newest runs with their status
 	docker compose exec dagster-webserver dagster schedule list --running \
 		-w /opt/dagster/dagster_home/workspace.yaml
-	docker compose exec dagster-webserver dagster run list --limit 5
+	docker compose exec dagster-webserver python -c "from dagster import DagsterInstance as I; \
+[print(r.run_id[:8], r.job_name, r.tags.get('dagster/partition', '-'), r.status.value) \
+for r in I.get().get_runs(limit=5)]"
 
 # --- Consumers of the data product -------------------------------------------
 
