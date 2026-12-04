@@ -1,0 +1,194 @@
+{
+  "created_at": "2026-12-02T14:08:52.987776+00:00",
+  "dataset_sha256": "4b69414c9732a11c73e5040cceb9710dade522d0a6f3ce469a684c7ebb8c4f31",
+  "dataset_rows": 10103,
+  "competitions": [
+    "BL1",
+    "CL",
+    "DED",
+    "FL1",
+    "PD",
+    "PL",
+    "PPL",
+    "SA"
+  ],
+  "runs": {
+    "test 2025/26, train 2024/25": {
+      "train_from": "2024-07-01",
+      "train_before": "2025-07-01",
+      "test_before": "2026-07-01",
+      "train_rows": 2551,
+      "test_rows": 2552,
+      "train_rows_with_ten_prior_matches_both_sides": 2307,
+      "logistic": {
+        "rows": 2552,
+        "accuracy": 0.5054858934169278,
+        "macro_f1": 0.38066957681233027,
+        "log_loss": 1.0450363372229894,
+        "brier_multiclass_sum": 0.6215411861072754,
+        "confusion_matrix_true_rows_predicted_columns": [
+          [
+            463,
+            4,
+            316
+          ],
+          [
+            285,
+            2,
+            355
+          ],
+          [
+            296,
+            6,
+            825
+          ]
+        ]
+      },
+      "training_class_prior": {
+        "rows": 2552,
+        "accuracy": 0.4416144200626959,
+        "macro_f1": 0.20422216181933495,
+        "log_loss": 1.071360063955494,
+        "brier_multiclass_sum": 0.6480265517036796,
+        "confusion_matrix_true_rows_predicted_columns": [
+          [
+            0,
+            0,
+            783
+          ],
+          [
+            0,
+            0,
+            642
+          ],
+          [
+            0,
+            0,
+            1127
+          ]
+        ]
+      }
+    },
+    "test 2025/26, train 2023/24-2024/25": {
+      "train_from": null,
+      "train_before": "2025-07-01",
+      "test_before": "2026-07-01",
+      "train_rows": 5040,
+      "test_rows": 2552,
+      "train_rows_with_ten_prior_matches_both_sides": 4074,
+      "logistic": {
+        "rows": 2552,
+        "accuracy": 0.5070532915360502,
+        "macro_f1": 0.3866606487751914,
+        "log_loss": 1.03093539462256,
+        "brier_multiclass_sum": 0.6152707861598029,
+        "confusion_matrix_true_rows_predicted_columns": [
+          [
+            485,
+            5,
+            293
+          ],
+          [
+            296,
+            6,
+            340
+          ],
+          [
+            319,
+            5,
+            803
+          ]
+        ]
+      },
+      "training_class_prior": {
+        "rows": 2552,
+        "accuracy": 0.4416144200626959,
+        "macro_f1": 0.20422216181933495,
+        "log_loss": 1.070860265178697,
+        "brier_multiclass_sum": 0.6477239201874875,
+        "confusion_matrix_true_rows_predicted_columns": [
+          [
+            0,
+            0,
+            783
+          ],
+          [
+            0,
+            0,
+            642
+          ],
+          [
+            0,
+            0,
+            1127
+          ]
+        ]
+      }
+    },
+    "test 2024/25, train 2023/24": {
+      "train_from": null,
+      "train_before": "2024-07-01",
+      "test_before": "2025-07-01",
+      "train_rows": 2489,
+      "test_rows": 2551,
+      "train_rows_with_ten_prior_matches_both_sides": 1767,
+      "logistic": {
+        "rows": 2551,
+        "accuracy": 0.5088200705605644,
+        "macro_f1": 0.39198360766677093,
+        "log_loss": 1.105483051907236,
+        "brier_multiclass_sum": 0.63575480582856,
+        "confusion_matrix_true_rows_predicted_columns": [
+          [
+            553,
+            9,
+            266
+          ],
+          [
+            302,
+            7,
+            311
+          ],
+          [
+            350,
+            15,
+            738
+          ]
+        ]
+      },
+      "training_class_prior": {
+        "rows": 2551,
+        "accuracy": 0.43237945903567226,
+        "macro_f1": 0.20124064951651158,
+        "log_loss": 1.0723692449675393,
+        "brier_multiclass_sum": 0.6490963569511841,
+        "confusion_matrix_true_rows_predicted_columns": [
+          [
+            0,
+            0,
+            828
+          ],
+          [
+            0,
+            0,
+            620
+          ],
+          [
+            0,
+            0,
+            1103
+          ]
+        ]
+      }
+    }
+  },
+  "second_season_vs_one": {
+    "mean_log_loss_gain": 0.014100942600429678,
+    "ci95": [
+      0.008038531273315355,
+      0.020613696913329156
+    ],
+    "share_of_resamples_with_gain": 1.0,
+    "resamples": 2000
+  }
+}

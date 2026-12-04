@@ -43,6 +43,21 @@ def test_split_purges_unavailable_results_and_keeps_same_kickoff_together():
     assert set(train.match_id).isdisjoint(test.match_id)
 
 
+def test_train_from_shortens_the_labelled_history_only():
+    data = frame()
+    extra = data.iloc[[0]].copy()
+    extra["match_id"] = 7
+    extra["utc_kickoff"] = str(pd.Timestamp("2024-01-04", tz="UTC"))
+    data = pd.concat([data, extra], ignore_index=True)
+    train, test = chronological_split(
+        data, "2025-07-01", "2026-07-01", "2026-01-01", train_from="2024-01-02"
+    )
+    assert list(train.match_id) == [1, 2, 7]
+    assert list(test.match_id) == [4, 5, 6]
+    with pytest.raises(ValueError, match="train-from"):
+        chronological_split(frame(), "2025-07-01", "2026-07-01", train_from="2025-07-01")
+
+
 def test_split_rejects_future_history_and_duplicate_matches():
     data = frame()
     data.loc[0, "audit_home_history_last_available_at"] = "2024-01-02"
