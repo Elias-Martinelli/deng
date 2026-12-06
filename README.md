@@ -852,11 +852,14 @@ accepting a `python3.12` whose `ensurepip` is missing.
 | `make tf-validate` | Terraform formatted and valid, offline | `Success! The configuration is valid.` |
 | `make cloud-demo` | the cloud path on the emulators: init, ingest → lake → load → transform → checks for the samples' day, then the BigQuery verification queries | `data quality: 27/29 checks passed` (the same two WARNINGs as locally), `cloud run for 2026-09-23: OK`, `verification: 4/4 queries passed` |
 | `make test-cloud` | the cloud integration tests (emulators up): full run, rerun changes nothing, raw zone rebuilt from the bucket, the Dagster job, hostile strings, BigQuery equals PostgreSQL | `12 passed` |
-| `make cloud-run-samples`, `make cloud-verify` | the same in your Google Cloud project ([runbook](docs/cloud-runbook.md)) | as `make cloud-demo` |
+| `make cloud-run-samples`, `make cloud-verify` | the same in your Google Cloud project ([runbook](docs/cloud-runbook.md)) | as `make cloud-demo`; recorded on 4 Dec 2026 ([evidence](docs/evidence/cloud-gcp-run.md)) |
 
 Worked examples with real output:
 [`docs/evidence/local-pipeline-run.md`](docs/evidence/local-pipeline-run.md),
-the cloud path: [`docs/evidence/cloud-pipeline-run.md`](docs/evidence/cloud-pipeline-run.md).
+the cloud path on the emulators: [`docs/evidence/cloud-pipeline-run.md`](docs/evidence/cloud-pipeline-run.md),
+and in the course's Google Cloud project - Terraform, a live day of eight
+leagues, Dagster, the safe rerun and partition pruning measured in BigQuery:
+[`docs/evidence/cloud-gcp-run.md`](docs/evidence/cloud-gcp-run.md).
 The README followed step by step in a fresh environment:
 [`docs/evidence/clean-environment-test.md`](docs/evidence/clean-environment-test.md).
 
@@ -1078,7 +1081,7 @@ Documented honestly, because hidden failures cost more than known ones:
 |---|---|---|
 | Milestone 1 — initial pitch | week 3 | **complete** — use case, verified sources, Architecture v0.1, ADRs, backlog |
 | Midterm — local pipeline | 22 Oct 2026, 15:30 | **complete** — ingestion with payload contracts, raw zone, transformations, curated model, data quality, Dagster orchestration, Docker Compose, Streamlit, notebook, Architecture v0.2, failure matrix, clean-environment test (18 Oct, [evidence](docs/evidence/clean-environment-test.md)). Open: the second run on the other student's machine, tag `midterm` |
-| Final — cloud pipeline | 10 Dec 2026, 20:00 | **implemented** — Terraform (bucket, 4 datasets, service account, IAM), ingestion straight to the Cloud Storage lake, BigQuery load and transformation with `dim_date` and the training snapshot, 29 cloud checks, verification queries, Dagster cloud job, emulator path in Compose and CI, ADR-007, Architecture v1.0, [runbook](docs/cloud-runbook.md). Open: the run in the course's Google Cloud project with its evidence, a clean-environment test of the final, tag `final` |
+| Final — cloud pipeline | 10 Dec 2026, 20:00 | **implemented** — Terraform (bucket, 4 datasets, service account, IAM), ingestion straight to the Cloud Storage lake, BigQuery load and transformation with `dim_date` and the training snapshot, 29 cloud checks, verification queries, Dagster cloud job, emulator path in Compose and CI, ADR-007, Architecture v1.0, [runbook](docs/cloud-runbook.md). Run in the course's Google Cloud project on 4 Dec 2026: 17 resources applied, samples' day and a live day of eight leagues `4/4` verified, Dagster run `SUCCESS` ([evidence](docs/evidence/cloud-gcp-run.md)). Open: a clean-environment test of the final, tag `final` |
 
 Rubric coverage: [`docs/rubric-checklist.md`](docs/rubric-checklist.md) ·
 Backlog: [`docs/project-backlog.md`](docs/project-backlog.md).

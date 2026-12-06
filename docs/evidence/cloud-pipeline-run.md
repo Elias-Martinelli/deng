@@ -9,7 +9,7 @@ Where each part ran:
 |---|---|---|
 | Terraform | `terraform validate` and an offline `terraform plan` (Terraform 1.16.7, google provider 8.12.0) - no Google account in the recording environment | [1](#1-infrastructure-terraform) |
 | The pipeline | Cloud Storage and BigQuery **emulators** in Docker Compose: `fsouza/fake-gcs-server:1.56.1`, `ghcr.io/goccy/bigquery-emulator:0.8.1` | [2](#2-first-run-make-cloud-demo) - [7](#7-one-pipeline-two-targets) |
-| The course's Google Cloud project | **not recorded yet** - the [cloud runbook](../cloud-runbook.md) runs it and writes `docs/evidence/cloud-gcp-run.md` | [9](#9-still-to-record-the-run-in-the-course-project) |
+| The course's Google Cloud project | recorded on 4 December 2026 with the [cloud runbook](../cloud-runbook.md): [`cloud-gcp-run.md`](cloud-gcp-run.md) | [9](#9-the-run-in-the-course-project) |
 
 What the emulators prove, and what only a real project can:
 [section 8](#8-what-the-emulator-proves-and-what-it-does-not).
@@ -496,10 +496,9 @@ JOIN` needs an equality condition (the forecast's "newest result before this
 match" is an inner range join followed by an equality join), and a quote inside
 a string literal is escaped with a backslash, not doubled.
 
-## 9. Still to record: the run in the course project
+## 9. The run in the course project
 
-`docs/cloud-runbook.md` takes the same steps in the course's Google Cloud
-project - `make tf-apply`, `make cloud-run-samples`, `make cloud-verify`, a live
-day, the Dagster job - and lists what to record in
-`docs/evidence/cloud-gcp-run.md`: the apply summary, the bucket listing, the
-run and verification output, and the bytes scanned per query.
+Recorded on 4 December 2026 by following `docs/cloud-runbook.md`:
+[`cloud-gcp-run.md`](cloud-gcp-run.md) - `make tf-apply`, the samples' day, a
+live day of eight leagues, the Dagster job, the safe rerun and partition pruning
+measured in BigQuery. Its section 9 answers the list of section 8 above.

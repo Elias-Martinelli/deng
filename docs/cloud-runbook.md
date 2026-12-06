@@ -100,13 +100,15 @@ ORDER BY started_at DESC LIMIT 20;
 ```
 
 Partition pruning, measured without spending anything (`--dry_run` reports the
-bytes a query would read):
+bytes a query would read). Both queries read the same column, one day against
+all days - not `COUNT(*)`, which BigQuery answers from table metadata for 0
+bytes when there is no filter, so the unfiltered query would look cheaper:
 
 ```bash
 bq query --use_legacy_sql=false --dry_run \
-  'SELECT COUNT(*) FROM cl_intelligence_curated.fact_match_snapshot WHERE snapshot_date = "2026-09-23"'
+  'SELECT SUM(days_to_kickoff) FROM cl_intelligence_curated.fact_match_snapshot WHERE snapshot_date = "2026-09-23"'
 bq query --use_legacy_sql=false --dry_run \
-  'SELECT COUNT(*) FROM cl_intelligence_curated.fact_match_snapshot'
+  'SELECT SUM(days_to_kickoff) FROM cl_intelligence_curated.fact_match_snapshot'
 ```
 
 ## 7. What to record
