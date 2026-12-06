@@ -98,7 +98,11 @@ def command_ingest(
         summary = ingest_all(context, env.run_log, only=only)
     except ValueError as exc:  # a missing API key, reported without a traceback
         print(f"ERROR: {exc}", file=sys.stderr)
-        print("       or run with --from-samples to replay the committed answers.", file=sys.stderr)
+        if not from_samples:
+            print(
+                "       or run with --from-samples to replay the committed answers.",
+                file=sys.stderr,
+            )
         return 1
     for result in summary.results:
         print(f"  {result.source:<20} {result.summary}")

@@ -333,6 +333,7 @@ cloud-orchestrator-demo: cloud-emulators  ## Dagster with its cloud job pointed 
 	COMPOSE_STORAGE_EMULATOR_HOST=http://gcs-emulator:4443 \
 	COMPOSE_BIGQUERY_EMULATOR_HOST=http://bigquery-emulator:9050 \
 	GCP_PROJECT_ID=deng-local GCS_RAW_BUCKET=deng-local-lake INGEST_SOURCE=samples \
+	FOOTBALL_DATA_COMPETITIONS=CL \
 		docker compose up -d --build postgres dagster-webserver dagster-daemon
 	@echo "Dagster UI: http://localhost:$${DAGSTER_PORT:-3000} - Jobs -> cloud_daily_pipeline,"
 	@echo "materialize the partition 2026-09-23 (the samples' day)."

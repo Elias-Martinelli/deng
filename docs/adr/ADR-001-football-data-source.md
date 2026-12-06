@@ -58,6 +58,9 @@ account. Detailed comparison: [`docs/data-sources.md`](../data-sources.md).
   otherwise: `?season=2023` returns the complete 2023/24 season (125 matches,
   HTTP 200), and 47 seasons back to 1980 are listed. Multi-season form,
   head-to-head and a realistic ML training set therefore become possible.
+  *Note, 2 December 2026:* listed is not served - on the free tier every season
+  before 2023/24 answers 403; [ADR-008](ADR-008-training-seasons.md) takes the
+  three that are.
 * Referees are included in match payloads and are usable as a match attribute.
 * `X-Requests-Available-Minute` header allows precise client-side throttling.
 * Open-Meteo returns forecast *and* archive from one provider under CC BY 4.0.

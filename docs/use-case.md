@@ -136,8 +136,10 @@ Details, grains and keys: [`docs/data-model.md`](data-model.md).
   model on. Past seasons *are* served by the API, and the setting
   `FOOTBALL_DATA_SEASONS` ingests them (two requests per season, once): measured
   125 matches for 2023 and 189 for 2024, which brings the curated layer to 458
-  matches, 60 clubs and 332 rows with a label. 47 seasons are listed, so how far
-  back to go is still an open decision (backlog 1.9). The competition format
+  matches, 60 clubs and 332 rows with a label. 47 seasons are listed, but the
+  free tier serves only 2023/24 onwards (measured 2 December): the decision is
+  2023-2025, every season available, in
+  [ADR-008](adr/ADR-008-training-seasons.md). The competition format
   changed in 2024/25 (groups → single league phase), which a model has to
   account for.
 * **Champions League only:** form, rest days and results use Champions League

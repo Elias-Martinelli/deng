@@ -49,8 +49,14 @@ NUMERIC = [
 FEATURES = NUMERIC + ["competition_code"]
 
 
-def chronological_split(frame, train_before, test_before, available_at=None):
-    """Keep labels known at training time and test only later, completed games."""
+def chronological_split(frame, train_before, test_before, available_at=None, train_from=None):
+    """Keep labels known at training time and test only later, completed games.
+
+    `train_from` drops training matches that kick off before it, so the same
+    test period can be scored with fewer past seasons (backlog 1.11). Their
+    results still feed the form features of later matches: it shortens the
+    labelled history, not the feature history.
+    """
     data = frame.copy()
     if data.match_id.duplicated().any():
         raise ValueError("Duplicate match IDs in dataset")
@@ -62,11 +68,19 @@ def chronological_split(frame, train_before, test_before, available_at=None):
         end = end.tz_localize("UTC")
     if start >= end:
         raise ValueError("train-before must precede test-before")
+    first = None
+    if train_from is not None:
+        first = pd.Timestamp(train_from)
+        if first.tzinfo is None:
+            first = first.tz_localize("UTC")
+        if first >= start:
+            raise ValueError("train-from must precede train-before")
     now = pd.Timestamp(available_at or datetime.now(timezone.utc))
     if now.tzinfo is None:
         now = now.tz_localize("UTC")
     completed = data[TARGET].isin(CLASSES) & (kickoff + pd.Timedelta(hours=3) < now)
-    train = data[completed & (kickoff + pd.Timedelta(hours=3) < start)].copy()
+    in_window = kickoff >= first if first is not None else True
+    train = data[completed & in_window & (kickoff + pd.Timedelta(hours=3) < start)].copy()
     test = data[completed & (kickoff >= start) & (kickoff < end)].copy()
     if train.empty or test.empty:
         raise ValueError("Chronological split needs nonempty train and test periods")
@@ -124,12 +138,18 @@ def metrics(labels, probabilities):
     }
 
 
-def evaluate(dataset: Path, output: Path, train_before: str, test_before: str):
+def evaluate(
+    dataset: Path,
+    output: Path,
+    train_before: str,
+    test_before: str,
+    train_from: str | None = None,
+):
     """Save a reproducible experiment, predictions and fitted model in a new folder."""
     if output.exists():
         raise FileExistsError(f"Output exists: {output}; choose a new directory")
     frame = pd.read_csv(dataset, low_memory=False)
-    train, test = chronological_split(frame, train_before, test_before)
+    train, test = chronological_split(frame, train_before, test_before, train_from=train_from)
     model = build_model().fit(train[FEATURES], train[TARGET])
     assert list(model.classes_) == CLASSES
     prior = DummyClassifier(strategy="prior").fit(train[FEATURES], train[TARGET])
@@ -142,6 +162,7 @@ def evaluate(dataset: Path, output: Path, train_before: str, test_before: str):
         "target": TARGET,
         "classes": CLASSES,
         "features": FEATURES,
+        "train_from": train_from,
         "train_before": train_before,
         "test_before": test_before,
         "train_rows": len(train),
@@ -191,10 +212,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--train-from", default=None, help="earliest training kick-off")
     parser.add_argument("--train-before", default="2025-07-01")
     parser.add_argument("--test-before", default="2026-07-01")
     args = parser.parse_args()
-    report = evaluate(args.dataset, args.output, args.train_before, args.test_before)
+    report = evaluate(
+        args.dataset, args.output, args.train_before, args.test_before, args.train_from
+    )
     print(
         json.dumps(
             {k: report[k] for k in ("train_rows", "test_rows", "logistic", "training_class_prior")},
