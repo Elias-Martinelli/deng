@@ -125,10 +125,14 @@ BigQuery via Terraform).
 
 ## 5. Known gaps after the final milestone
 
-* **No run against a real Google Cloud project is recorded in this repository
-  yet.** Terraform is validated and planned offline, and the cloud path runs end
-  to end on the emulators in CI; the run in the course project is the
-  [cloud runbook](../cloud-runbook.md)'s job, with the evidence it asks for.
+* **One recorded run in the course project, not a running service.** On 4 and
+  6 December 2026 the whole path ran in the real Google Cloud project, following
+  the [cloud runbook](../cloud-runbook.md): Terraform applied 17 resources, the
+  samples' day and a live day of eight leagues verified `4/4`, and two Dagster
+  runs ended `SUCCESS` ([evidence](../evidence/cloud-gcp-run.md)). The run found
+  one thing the emulators could not: Cloud Storage reads that stalled on a reused
+  connection, fixed in `36556b2` and `6972bcf`. CI and reviewers still use the
+  emulators.
 * **The orchestrator runs where Docker runs**, not in Google Cloud. A Cloud Run
   job with Cloud Scheduler, or a small VM, would be the next step; the code does
   not change, only where it is started.

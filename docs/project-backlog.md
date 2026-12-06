@@ -145,7 +145,7 @@ submission reserved for the clean-environment test, bug fixes and documentation.
 
 | # | Task | Prio | Milestone | Status |
 |---|---|---|---|---|
-| 11.1 | Bucket, dataset, service account, IAM bindings; variables, outputs | MUST | FINAL | [x] `terraform/`: bucket (versioned, private, lifecycle), 4 datasets, SA, least-privilege IAM, impersonation; validated, offline plan: 17 resources |
+| 11.1 | Bucket, dataset, service account, IAM bindings; variables, outputs | MUST | FINAL | [x] `terraform/`: bucket (versioned, private, lifecycle), 4 datasets, SA, least-privilege IAM, impersonation; validated, offline plan: 17 resources; applied in the course project on 4 Dec (`docs/evidence/cloud-gcp-run.md` §1) |
 | 11.2 | Documented init/validate/plan/apply/destroy and required permissions | MUST | FINAL | [x] `terraform/README.md`, `make tf-*`, CI job `cloud` runs fmt + validate |
 | 11.3 | Remote state in GCS bucket | COULD | FINAL | [~] `terraform/backend.tf.example` with the bootstrap steps; local state by default |
 
@@ -179,7 +179,7 @@ submission reserved for the clean-environment test, bug fixes and documentation.
 | 14.5 | Setup / execution / verification instructions tested by the other student | MUST | MIDTERM | [~] followed top to bottom in a fresh container on 18 Oct and again for the final on 2 Dec (`docs/evidence/clean-environment-test.md`); the final run found the Dagster sample mode undocumented and fixed it; the run on the other student's own machine is open |
 | 14.6 | Evidence folder: run logs, verification output, rerun/backfill proof | MUST | MIDTERM | [x] `docs/evidence/`: `local-pipeline-run.md` (runs, reruns, backfill, Dagster), `weather.md`, `restructure.md`, `api-exploration.md`, `clean-environment-test.md`, screenshots |
 | 14.7 | Final architecture and evolution v0.1 → v0.2 → final | MUST | FINAL | [x] `docs/architecture/architecture-v1.0.md`, `docs/architecture-final.svg`, ADR-007 |
-| 14.8 | Known limitations section honest and current | MUST | all | [x] README §Known Limitations current on 2 Dec: past seasons capped by the free tier, real odds since 15 Oct, cloud run still open |
+| 14.8 | Known limitations section honest and current | MUST | all | [x] README §Known Limitations current on 2 Dec: past seasons capped by the free tier, real odds since 15 Oct; updated 6 Dec after the run in the course project (one recorded run, not a running service) |
 | 14.9 | Oral-defence question bank with both students' answers | SHOULD | MIDTERM/FINAL | [x] `docs/pitch/questions.md`: M1 questions, the cloud path, and (2 Dec) seasons, orchestration failure modes, evidence walkthrough, clean-environment findings, real odds; rehearsal by both students open |
 | 14.10 | README points at the three new diagrams; delete the outdated `docs/architecture.svg` (it predates the odds source, OpenStreetMap and the restructure) | MUST | MIDTERM | [x] README shows all three; `docs/architecture.svg` deleted |
 | 14.11 | Documentation drift after the restructure: `README.md`, `docs/data-model.md`, `docs/data-sources.md`, ADR-001, architecture v0.1 and one DQ description still name the deleted `data/reference/venues.csv`, and none of them mentions `raw.osm_venues`, the raw planning views or `curated.model_features` | MUST | MIDTERM | [x] no document presents `venues.csv` or `scripts/build_venues.py` as current (only as history); `raw.osm_venues`, the three raw planning views and `curated.model_features` are in `docs/data-model.md` and the README; ADR-001 and architecture v0.1 carry a note saying what changed |
@@ -193,7 +193,7 @@ submission reserved for the clean-environment test, bug fixes and documentation.
 | 16.1 | Cloud CLI `python -m deng.cloud` (init, ingest, load, transform, dq, run, backfill, verify) and `make cloud-*` | MUST | FINAL | [x] `src/deng/cloud/cli.py`, Makefile |
 | 16.2 | Orchestrated cloud job, schedulable | MUST | FINAL | [x] `cloud_daily_pipeline` (4 assets, daily partitions, 06:30), `src/deng/orchestration/cloud.py`; tested in-process on the emulators |
 | 16.3 | Reproducible without a Google account | SHOULD | FINAL | [x] GCS + BigQuery emulators in Compose (`make cloud-demo`), CI job `cloud`, 12 integration tests incl. parity BigQuery = PostgreSQL |
-| 16.4 | Run in the course Google Cloud project, with evidence | MUST | FINAL | [ ] `docs/cloud-runbook.md` - needs the project's credentials |
+| 16.4 | Run in the course Google Cloud project, with evidence | MUST | FINAL | [x] 4 and 6 Dec, following `docs/cloud-runbook.md`: Terraform 17 resources, samples' day and a live day of eight leagues `4/4`, Dagster runs `SUCCESS`, rerun and pruning as queries, two Cloud Storage fixes (`6972bcf`, `36556b2`): `docs/evidence/cloud-gcp-run.md` |
 | 16.5 | Clean-environment test of the final, tag `final`, submission | MUST | FINAL | [~] clean-environment test of the final done 2 Dec (evidence above); tag `final` and ILIAS submission open (#101) |
 
 ## EPIC 15 – Multi-league training product (ADR-006)

@@ -1044,17 +1044,20 @@ Documented honestly, because hidden failures cost more than known ones:
 * **The training table collects from the day the cloud job runs.**
   `fact_match_snapshot` gains one partition per daily run; a past day can only
   be rebuilt from answers the lake already held then (backfill re-labels, see
-  below). The days before the cloud path went live exist only as the samples'
-  day. It lives in BigQuery; the local warehouse keeps `model_features`.
-* **No run in a real Google Cloud project is recorded in this repository yet.**
-  Terraform is validated and planned offline, and the cloud path runs end to
-  end against the emulators in CI and in [the evidence](docs/evidence/cloud-pipeline-run.md);
-  the run in the course project and its evidence are the
-  [cloud runbook](docs/cloud-runbook.md)'s job.
-* **The emulator is not BigQuery.** The cloud SQL is written to what both
-  accept, and a statement the emulator accepts could still fail on BigQuery (or
-  the other way round). IAM, locations, partition pruning and cost are not
-  emulated at all ([what it proves](docs/evidence/cloud-pipeline-run.md#8-what-the-emulator-proves-and-what-it-does-not)).
+  below). In the course project that is three days so far: the samples' day,
+  4 and 6 December 2026. It lives in BigQuery; the local warehouse keeps `model_features`.
+* **One recorded run in the real Google Cloud project, not a running service.**
+  On 4 and 6 December 2026 the course project ran the whole path: Terraform
+  (17 resources), the samples' day, a live day of eight leagues and two Dagster
+  runs, all `4/4` verified ([evidence](docs/evidence/cloud-gcp-run.md)). The
+  orchestrator ran in Cloud Shell, so it did not keep running between sessions,
+  and the training snapshot holds only the days that were actually run. The
+  billing report was not checked; no Google quota was hit.
+* **CI and reviewers use the emulators, not BigQuery.** The cloud SQL is written
+  to what both accept, and every file ran unchanged on BigQuery in the course
+  project. A later change could still pass the emulator and fail on BigQuery
+  (or the other way round): the emulators do not cover IAM, locations,
+  partition pruning or cost ([what they prove](docs/evidence/cloud-pipeline-run.md#8-what-the-emulator-proves-and-what-it-does-not)).
 * **The orchestrator runs where Docker runs**, not in Google Cloud: it writes to
   the bucket and BigQuery with the impersonated service account. A Cloud Run job
   with Cloud Scheduler would be the next step; the code would not change.
