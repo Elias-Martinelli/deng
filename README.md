@@ -322,7 +322,7 @@ cd deng
 
 ./setup.sh                 # venv + pinned install + .env + self-check   (or: make setup)
 make doctor                # interpreter, dependencies, .env, API key
-make test                  # 315 tests; DB and emulator tests skip when PostgreSQL / the emulators are down
+make test                  # 317 tests; DB and emulator tests skip when PostgreSQL / the emulators are down
 make up                    # PostgreSQL in Docker, waits until healthy
 make init                  # create schemas and tables (idempotent)
 make run-samples           # ingest + transform + data quality, offline, no API key needed
@@ -833,7 +833,7 @@ Treated as a feature in its own right:
   install with `-c constraints.txt`, so a clone next month gets the versions
   tested today. After changing `pyproject.toml`, `make lock` re-resolves it
   (needs [uv](https://docs.astral.sh/uv/), installing does not).
-* CI runs lint, 315 tests and a two-run idempotency smoke test against a real
+* CI runs lint, 317 tests and a two-run idempotency smoke test against a real
   PostgreSQL, on Python 3.10 and 3.12 - and a second job that validates the
   Terraform and runs the whole cloud path against the emulators, including the
   test that the BigQuery product equals the PostgreSQL product for the same day.
@@ -854,18 +854,21 @@ accepting a `python3.12` whose `ensurepip` is missing.
 | Command | Verifies | Expected |
 |---|---|---|
 | `make doctor` | interpreter, dependencies, `.env`, no tracked secrets | `Ready.` |
-| `make test` | 315 tests: config, API client, source schemas, payload contracts, loader, transformations, weather, crests, odds, DQ, orchestration, the sample replay, the training product and its export, app components, the data lake and the cloud ingestion, and the architecture rule (`test_layering.py`); the database ones in `<POSTGRES_DB>_test` | `315 passed` with PostgreSQL and the emulators up and every extra installed (`make setup-orchestrator setup-cloud`, `pip install -e ".[ml]"`). Without the emulators `303 passed, 12 skipped`. After `make setup` alone `283 passed, 14 skipped` (`test_orchestration.py` and `test_model_baseline.py` skip as one each, the emulator tests one by one); without a database `203 passed, 94 skipped` |
+| `make test` | 317 tests: config, API client, source schemas, payload contracts, loader, transformations, weather, crests, odds, DQ, orchestration, the sample replay, the training product and its export, app components, the data lake and the cloud ingestion, and the architecture rule (`test_layering.py`); the database ones in `<POSTGRES_DB>_test` | `317 passed` with PostgreSQL and the emulators up and every extra installed (`make setup-orchestrator setup-cloud`, `pip install -e ".[ml]"`). Without the emulators `305 passed, 12 skipped`. After `make setup` alone `283 passed, 15 skipped` (`test_orchestration.py`, `test_model_baseline.py` and `test_cloud_clients.py` skip as one each, the emulator tests one by one); without a database `203 passed, 95 skipped` |
 | `make lint` | formatting and static checks | `All checks passed!` |
 | `make verify` | raw zone, business keys, run log, odds and forecast, the training dataset | `4/4 queries passed`, exit 0 |
 | `make dq` | curated-layer data quality | After `make run-samples` always `29/31`: the two open WARNINGs are the form window and the crests (a sample run downloads none). With an API key the form window passes once past seasons are ingested - early in a season most clubs have fewer than three matches - and the crests once `fetch_crests` has run. Exit 0 in every case |
 | `make tf-validate` | Terraform formatted and valid, offline | `Success! The configuration is valid.` |
 | `make cloud-demo` | the cloud path on the emulators: init, ingest → lake → load → transform → checks for the samples' day, then the BigQuery verification queries | `data quality: 27/29 checks passed` (the same two WARNINGs as locally), `cloud run for 2026-09-23: OK`, `verification: 4/4 queries passed` |
 | `make test-cloud` | the cloud integration tests (emulators up): full run, rerun changes nothing, raw zone rebuilt from the bucket, the Dagster job, hostile strings, BigQuery equals PostgreSQL | `12 passed` |
-| `make cloud-run-samples`, `make cloud-verify` | the same in your Google Cloud project ([runbook](docs/cloud-runbook.md)) | as `make cloud-demo` |
+| `make cloud-run-samples`, `make cloud-verify` | the same in your Google Cloud project ([runbook](docs/cloud-runbook.md)) | as `make cloud-demo`; recorded on 4 Dec 2026 ([evidence](docs/evidence/cloud-gcp-run.md)) |
 
 Worked examples with real output:
 [`docs/evidence/local-pipeline-run.md`](docs/evidence/local-pipeline-run.md),
-the cloud path: [`docs/evidence/cloud-pipeline-run.md`](docs/evidence/cloud-pipeline-run.md).
+the cloud path on the emulators: [`docs/evidence/cloud-pipeline-run.md`](docs/evidence/cloud-pipeline-run.md),
+and in the course's Google Cloud project - Terraform, a live day of eight
+leagues, Dagster, the safe rerun and partition pruning measured in BigQuery:
+[`docs/evidence/cloud-gcp-run.md`](docs/evidence/cloud-gcp-run.md).
 The README followed step by step in a fresh environment - on 18 October for
 the midterm, on 2 December for the final, local and cloud path:
 [`docs/evidence/clean-environment-test.md`](docs/evidence/clean-environment-test.md).
@@ -1105,7 +1108,7 @@ Documented honestly, because hidden failures cost more than known ones:
 |---|---|---|
 | Milestone 1 — initial pitch | week 3 | **complete** — use case, verified sources, Architecture v0.1, ADRs, backlog |
 | Midterm — local pipeline | 22 Oct 2026, 15:30 | **complete** — ingestion with payload contracts, raw zone, transformations, curated model, data quality, Dagster orchestration, Docker Compose, Streamlit, notebook, Architecture v0.2, failure matrix, clean-environment test (18 Oct, [evidence](docs/evidence/clean-environment-test.md)). Open: the second run on the other student's machine, tag `midterm` |
-| Final — cloud pipeline | 10 Dec 2026, 20:00 | **implemented** — Terraform (bucket, 4 datasets, service account, IAM), ingestion straight to the Cloud Storage lake, BigQuery load and transformation with `dim_date` and the training snapshot, 29 cloud checks, verification queries, Dagster cloud job, emulator path in Compose and CI, ADR-007, Architecture v1.0, [runbook](docs/cloud-runbook.md); the number of training seasons decided by measurement ([ADR-008](docs/adr/ADR-008-training-seasons.md)); clean-environment test of the final on 2 December, three findings fixed ([evidence](docs/evidence/clean-environment-test.md#final-milestone-clean-environment-test-2-december-2026)). Open: the run in the course's Google Cloud project with its evidence, the test on the other student's machine, tag `final` |
+| Final — cloud pipeline | 10 Dec 2026, 20:00 | **implemented** — Terraform (bucket, 4 datasets, service account, IAM), ingestion straight to the Cloud Storage lake, BigQuery load and transformation with `dim_date` and the training snapshot, 29 cloud checks, verification queries, Dagster cloud job, emulator path in Compose and CI, ADR-007, Architecture v1.0, [runbook](docs/cloud-runbook.md); the number of training seasons decided by measurement ([ADR-008](docs/adr/ADR-008-training-seasons.md)); clean-environment test of the final on 2 December, three findings fixed ([evidence](docs/evidence/clean-environment-test.md#final-milestone-clean-environment-test-2-december-2026)). Run in the course's Google Cloud project on 4 Dec 2026: 17 resources applied, samples' day and a live day of eight leagues `4/4` verified, Dagster run `SUCCESS` ([evidence](docs/evidence/cloud-gcp-run.md)). Open: the test on the other student's machine, tag `final` |
 
 Rubric coverage: [`docs/rubric-checklist.md`](docs/rubric-checklist.md) ·
 Backlog: [`docs/project-backlog.md`](docs/project-backlog.md).
@@ -1153,7 +1156,7 @@ Backlog: [`docs/project-backlog.md`](docs/project-backlog.md).
 ├── notebooks/                # exploration
 ├── scripts/                  # doctor.py (`make doctor`), explore_football_api.py (`make explore`)
 ├── .github/workflows/        # CI: lint, tests, smoke test; terraform validate + cloud path on emulators
-├── tests/                    # 315 tests: unit, contract, integration, emulator, layering rule
+├── tests/                    # 317 tests: unit, contract, integration, emulator, layering rule
 ├── data/sample/              # committed API answers — the offline path
 ├── data/reference/           # bookmaker_team_aliases.csv
 └── docs/

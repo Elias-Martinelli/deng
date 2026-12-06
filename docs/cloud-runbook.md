@@ -60,15 +60,21 @@ make cloud-verify
 
 ## 5. Orchestrated
 
-In `.env`: `GCLOUD_CONFIG_DIR=<absolute path of ~/.config/gcloud>`, then
+The containers read the impersonation login of step 2 from the gcloud folder.
+In `.env`, set `GCLOUD_CONFIG_DIR` to its absolute path - on a laptop
+`~/.config/gcloud`, in Cloud Shell a folder under `/tmp` that changes with every
+session:
 
 ```bash
-make orchestrator           # Dagster UI: http://localhost:3000
+sed -i "s|^GCLOUD_CONFIG_DIR=.*|GCLOUD_CONFIG_DIR=$(gcloud info --format='value(config.paths.global_config_dir)')|" .env
+make orchestrator           # Dagster UI: http://localhost:3000 (Cloud Shell: Web Preview, port 3000)
+make dagster-status         # cloud_daily_pipeline_schedule is listed as running
+make dagster-cloud-run      # today's partition of cloud_daily_pipeline, once (DATE=... for another day)
+make dagster-status         # the run: STARTED, then SUCCESS (15-25 min with eight leagues)
 ```
 
-`cloud_daily_pipeline_schedule` shows RUNNING (a project and a bucket are
-configured). Materialize today's partition of `cloud_daily_pipeline` once by
-hand.
+`cloud_daily_pipeline_schedule` runs because a project and a bucket are
+configured; `dagster-cloud-run` starts by hand the run it would start at 06:30.
 
 ## 6. Prove the claims with queries
 
@@ -94,13 +100,15 @@ ORDER BY started_at DESC LIMIT 20;
 ```
 
 Partition pruning, measured without spending anything (`--dry_run` reports the
-bytes a query would read):
+bytes a query would read). Both queries read the same column, one day against
+all days - not `COUNT(*)`, which BigQuery answers from table metadata for 0
+bytes when there is no filter, so the unfiltered query would look cheaper:
 
 ```bash
 bq query --use_legacy_sql=false --dry_run \
-  'SELECT COUNT(*) FROM cl_intelligence_curated.fact_match_snapshot WHERE snapshot_date = "2026-09-23"'
+  'SELECT SUM(days_to_kickoff) FROM cl_intelligence_curated.fact_match_snapshot WHERE snapshot_date = "2026-09-23"'
 bq query --use_legacy_sql=false --dry_run \
-  'SELECT COUNT(*) FROM cl_intelligence_curated.fact_match_snapshot'
+  'SELECT SUM(days_to_kickoff) FROM cl_intelligence_curated.fact_match_snapshot'
 ```
 
 ## 7. What to record
@@ -135,3 +143,6 @@ empty, unless `force_destroy = true` is set in `terraform.tfvars`.
 | `Cannot read and write in different locations` | bucket and datasets in different regions | keep `GCP_REGION` = Terraform's `region` (default `europe-west6`) |
 | `DML over table … is not supported` | the BigQuery sandbox (no billing) | enable billing on the project |
 | `GCP_PROJECT_ID and GCS_RAW_BUCKET not set` | `.env` misses the `tf-output` block | step 1, last command |
+| `403 … does not have serviceusage.services.use` (Cloud Shell) | Cloud Shell sets `GOOGLE_CLOUD_QUOTA_PROJECT`, so every request names a quota project the service account may not use | `unset GOOGLE_CLOUD_QUOTA_PROJECT` in every new Cloud Shell tab |
+| `storage.googleapis.com … Read timed out`, then `RetryError: Timeout of … exceeded` (Cloud Shell) | Cloud Shell's network to Cloud Storage: a reused connection gets slower with every request, and single requests stall at random | the code opens a connection per request (`deng.cloud.clients`) and retries a request that sends no data for 15 s, for up to 10 minutes (`deng.cloud.lake`); if a step still fails, rerun just that step: `.venv/bin/python -m deng.cloud ingest --only <source>` - or run from a laptop or VM instead |
+| `terraform: command not found` (Cloud Shell) | Cloud Shell no longer ships Terraform | install the binary into `~/bin` from [releases.hashicorp.com](https://releases.hashicorp.com/terraform/) - it survives between sessions |

@@ -148,8 +148,30 @@ class ObjectStore(Protocol):
         """The names of every object under a prefix."""
 
 
+# A request that stalls is cut short and retried instead of waiting it out. The
+# library's defaults (60 s without data, then give up retrying after 120 s) let
+# two stalls fail a whole step; in Google Cloud Shell single requests to Cloud
+# Storage stall for minutes at random (docs/cloud-runbook.md, Troubleshooting).
+# 15 s without a byte is a stall for objects of at most a few hundred KB; every
+# retry opens a new connection (deng.cloud.clients.without_connection_reuse).
+REQUEST_TIMEOUT = (10.0, 15.0)  # seconds: connect, read (between two chunks of data)
+RETRY_BUDGET_SECONDS = 600.0  # all attempts of one request together
+
+
+def _retry() -> Any:
+    """The library's retry policy (transient errors only), with a longer budget."""
+    from google.cloud.storage.retry import DEFAULT_RETRY  # the cloud extra is optional
+
+    return DEFAULT_RETRY.with_timeout(RETRY_BUDGET_SECONDS)
+
+
 class GcsObjectStore:
-    """`ObjectStore` on a Cloud Storage bucket (or fake-gcs-server)."""
+    """`ObjectStore` on a Cloud Storage bucket (or fake-gcs-server).
+
+    Every request runs with `REQUEST_TIMEOUT` and `_retry()`. Retrying an upload
+    is safe: object names are deterministic, so a repeated write replaces the
+    object with the same bytes.
+    """
 
     def __init__(self, client: Any, bucket_name: str) -> None:
         """Bind to one bucket.
@@ -165,20 +187,25 @@ class GcsObjectStore:
         """Upload in one request; a failed upload leaves no partial object."""
         blob = self._bucket.blob(name)
         blob.metadata = dict(metadata)
-        blob.upload_from_string(data, content_type=content_type)
+        blob.upload_from_string(
+            data, content_type=content_type, timeout=REQUEST_TIMEOUT, retry=_retry()
+        )
 
     def read(self, name: str) -> bytes:
         """Download one object."""
-        return self._bucket.blob(name).download_as_bytes()
+        return self._bucket.blob(name).download_as_bytes(timeout=REQUEST_TIMEOUT, retry=_retry())
 
     def metadata(self, name: str) -> dict[str, str] | None:
         """One metadata request; the payload is not downloaded."""
-        blob = self._bucket.get_blob(name)
+        blob = self._bucket.get_blob(name, timeout=REQUEST_TIMEOUT, retry=_retry())
         return None if blob is None else dict(blob.metadata or {})
 
     def list(self, prefix: str) -> list[str]:
         """Names only - listing never downloads an object."""
-        return [blob.name for blob in self._client.list_blobs(self._bucket, prefix=prefix)]
+        blobs = self._client.list_blobs(
+            self._bucket, prefix=prefix, timeout=REQUEST_TIMEOUT, retry=_retry()
+        )
+        return [blob.name for blob in blobs]
 
 
 class MemoryObjectStore:
